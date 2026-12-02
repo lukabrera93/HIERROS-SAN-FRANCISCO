@@ -1,5 +1,7 @@
 import express from 'express';
 import cors from 'cors';
+import fs from 'fs';
+import { exec } from 'child_process';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import db, { nextId } from './database.js';
@@ -631,12 +633,45 @@ app.get('/api/reportes', (req, res) => {
 
 // ─── STATIC FRONTEND & SPA FALLBACK ─────────────────────
 const frontendDist = path.resolve(__dirname, '../frontend/dist');
+const indexHtmlPath = path.join(frontendDist, 'index.html');
+let isBuildingFrontend = false;
+
+function ensureFrontendBuilt() {
+  if (fs.existsSync(indexHtmlPath) || isBuildingFrontend) return;
+  isBuildingFrontend = true;
+  console.log('Construyendo frontend/dist en segundo plano...');
+  exec('npm --prefix frontend run build', { cwd: path.resolve(__dirname, '..') }, (err) => {
+    isBuildingFrontend = false;
+    if (err) {
+      console.error('Error al construir frontend:', err);
+    } else {
+      console.log('Frontend construido correctamente.');
+    }
+  });
+}
+
+ensureFrontendBuilt();
+
 app.use(express.static(frontendDist));
 app.get('*', (req, res) => {
   if (req.path.startsWith('/api/')) {
     return res.status(404).json({ error: 'Endpoint no encontrado' });
   }
-  res.sendFile(path.join(frontendDist, 'index.html'));
+  if (!fs.existsSync(indexHtmlPath)) {
+    ensureFrontendBuilt();
+    return res.status(200).send(`<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="refresh" content="2" />
+    <title>POS Hierros San Francisco</title>
+  </head>
+  <body style="font-family:sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;background:#f3f4f6;">
+    <p>Cargando aplicación...</p>
+  </body>
+</html>`);
+  }
+  res.sendFile(indexHtmlPath);
 });
 
 app.listen(PORT, '0.0.0.0', () => {
