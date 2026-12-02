@@ -1,0 +1,98 @@
+import { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { formatearGs } from '../utils/format';
+import { listarPresupuestos } from '../services/firestorePos';
+import PresupuestoForm from '../components/PresupuestoForm';
+import PresupuestoDetalle from '../components/PresupuestoDetalle';
+
+export default function Presupuestos({ user }) {
+  const navigate = useNavigate();
+  const [presupuestos, setPresupuestos] = useState([]);
+  const [filtro, setFiltro] = useState('todos');
+  const [mostrarForm, setMostrarForm] = useState(false);
+  const [detalleId, setDetalleId] = useState(null);
+
+  const cargarPresupuestos = () => {
+    listarPresupuestos().then(setPresupuestos).catch(console.error);
+  };
+
+  useEffect(() => { cargarPresupuestos(); }, []);
+
+  const filtrados = presupuestos.filter(p => filtro === 'todos' ? true : p.estado === filtro);
+
+  return (
+    <div className="min-h-screen bg-gray-100">
+      <header className="bg-white shadow-sm px-6 py-4 flex justify-between items-center">
+        <div className="flex items-center gap-4">
+          <button onClick={() => navigate('/')} className="text-gray-600 hover:text-gray-900 text-lg">← Volver</button>
+          <h1 className="text-xl font-bold text-gray-800">PRESUPUESTOS</h1>
+        </div>
+        <button onClick={() => setMostrarForm(true)}
+          className="bg-blue-700 text-white px-4 py-2 rounded-lg hover:bg-blue-800 font-medium">
+          + Nuevo Presupuesto
+        </button>
+      </header>
+
+      <main className="p-6 max-w-6xl mx-auto">
+        <div className="flex gap-2 mb-4">
+          {['todos', 'pendiente', 'vendido', 'cancelado'].map(f => (
+            <button key={f} onClick={() => setFiltro(f)}
+              className={`px-4 py-2 rounded-lg text-sm font-medium capitalize ${
+                filtro === f ? 'bg-blue-700 text-white' : 'bg-white text-gray-600 border border-gray-300'
+              }`}>
+              {f}
+            </button>
+          ))}
+        </div>
+
+        <div className="bg-white rounded-lg shadow-sm overflow-hidden">
+          <table className="w-full">
+            <thead className="bg-gray-50 border-b border-gray-200">
+              <tr className="text-left text-xs font-semibold text-gray-600 uppercase">
+                <th className="px-4 py-3">N°</th>
+                <th className="px-4 py-3">Fecha</th>
+                <th className="px-4 py-3">Cliente</th>
+                <th className="px-4 py-3">Cajero</th>
+                <th className="px-4 py-3 text-right">Total</th>
+                <th className="px-4 py-3 text-center">Estado</th>
+                <th className="px-4 py-3 text-center">Acciones</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filtrados.length === 0 ? (
+                <tr><td colSpan="7" className="p-6 text-center text-gray-500">No hay presupuestos.</td></tr>
+              ) : filtrados.map(p => (
+                <tr key={p.id} className="border-b border-gray-100 hover:bg-gray-50">
+                  <td className="px-4 py-3 font-mono text-sm">{p.numero}</td>
+                  <td className="px-4 py-3 text-sm text-gray-600">{new Date(p.fecha).toLocaleDateString('es-PY')}</td>
+                  <td className="px-4 py-3 text-sm">{p.cliente_nombre || 'Sin nombre'}</td>
+                  <td className="px-4 py-3 text-sm">{p.usuario_nombre}</td>
+                  <td className="px-4 py-3 text-right font-semibold">{formatearGs(p.total)}</td>
+                  <td className="px-4 py-3 text-center">
+                    <span className={`px-2 py-1 rounded text-xs font-bold uppercase ${
+                      p.estado === 'pendiente' ? 'bg-yellow-100 text-yellow-800' :
+                      p.estado === 'vendido' ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'
+                    }`}>{p.estado}</span>
+                  </td>
+                  <td className="px-4 py-3 text-center">
+                    <button onClick={() => setDetalleId(p.id)} className="text-blue-600 hover:text-blue-800 text-sm font-medium">
+                      Ver / Acciones
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </main>
+
+      {mostrarForm && (
+        <PresupuestoForm user={user} onClose={() => setMostrarForm(false)} onSaved={() => { setMostrarForm(false); cargarPresupuestos(); }} />
+      )}
+
+      {detalleId && (
+        <PresupuestoDetalle id={detalleId} user={user} onClose={() => setDetalleId(null)} onUpdate={cargarPresupuestos} />
+      )}
+    </div>
+  );
+}

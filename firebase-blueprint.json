@@ -1,0 +1,566 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Authenticated POS operator profile",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID"
+        },
+        "nombre": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150,
+          "description": "Display name"
+        },
+        "rol": {
+          "type": "string",
+          "enum": ["admin", "cajero"],
+          "description": "Operator role"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation server timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Update server timestamp"
+        }
+      },
+      "required": ["uid", "nombre", "rol", "createdAt", "updatedAt"]
+    },
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Isolated PII for authenticated user",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254,
+          "description": "User email address"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Update server timestamp"
+        }
+      },
+      "required": ["email", "updatedAt"]
+    },
+    "Familia": {
+      "title": "Familia",
+      "description": "Product category family",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "nombre": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "orden": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "nombre", "orden", "createdAt", "updatedAt"]
+    },
+    "Producto": {
+      "title": "Producto",
+      "description": "Inventory product",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "codigo": {
+          "type": "string",
+          "maxLength": 50
+        },
+        "familia_id": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "familia_nombre": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "nombre": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "medida": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "precio": {
+          "type": "number"
+        },
+        "costo": {
+          "type": "number"
+        },
+        "stock_actual": {
+          "type": "number"
+        },
+        "stock_minimo": {
+          "type": "number"
+        },
+        "activo": {
+          "type": "integer",
+          "enum": [0, 1]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "codigo", "familia_id", "familia_nombre", "nombre", "medida", "precio", "costo", "stock_actual", "stock_minimo", "activo", "createdAt", "updatedAt"]
+    },
+    "Cliente": {
+      "title": "Cliente",
+      "description": "Customer record containing PII",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "nombre": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "telefono": {
+          "type": "string",
+          "maxLength": 50
+        },
+        "direccion": {
+          "type": "string",
+          "maxLength": 250
+        },
+        "activo": {
+          "type": "integer",
+          "enum": [0, 1]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "nombre", "telefono", "direccion", "activo", "createdAt", "updatedAt"]
+    },
+    "Presupuesto": {
+      "title": "Presupuesto",
+      "description": "Customer quote header",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "numero": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "cliente_id": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "cliente_nombre": {
+          "type": "string",
+          "maxLength": 150
+        },
+        "cliente_telefono": {
+          "type": "string",
+          "maxLength": 50
+        },
+        "cliente_direccion": {
+          "type": "string",
+          "maxLength": 250
+        },
+        "usuario_id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "usuario_nombre": {
+          "type": "string",
+          "maxLength": 150
+        },
+        "fecha": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "total": {
+          "type": "number"
+        },
+        "estado": {
+          "type": "string",
+          "enum": ["pendiente", "vendido", "cancelado"]
+        },
+        "observaciones": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "numero", "cliente_id", "cliente_nombre", "cliente_telefono", "cliente_direccion", "usuario_id", "usuario_nombre", "fecha", "total", "estado", "observaciones", "updatedAt"]
+    },
+    "PresupuestoItem": {
+      "title": "PresupuestoItem",
+      "description": "Line item inside a quote",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "presupuesto_id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "producto_id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "producto_nombre": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "medida": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "codigo": {
+          "type": "string",
+          "maxLength": 50
+        },
+        "cantidad": {
+          "type": "number"
+        },
+        "precio_unitario": {
+          "type": "number"
+        },
+        "subtotal": {
+          "type": "number"
+        }
+      },
+      "required": ["ownerId", "presupuesto_id", "producto_id", "producto_nombre", "medida", "codigo", "cantidad", "precio_unitario", "subtotal"]
+    },
+    "Venta": {
+      "title": "Venta",
+      "description": "Completed POS sale header",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "numero": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "presupuesto_id": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "cliente_id": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "cliente_nombre": {
+          "type": "string",
+          "maxLength": 150
+        },
+        "cliente_telefono": {
+          "type": "string",
+          "maxLength": 50
+        },
+        "cliente_direccion": {
+          "type": "string",
+          "maxLength": 250
+        },
+        "usuario_id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "usuario_nombre": {
+          "type": "string",
+          "maxLength": 150
+        },
+        "fecha": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "total": {
+          "type": "number"
+        },
+        "forma_pago": {
+          "type": "string",
+          "enum": ["efectivo", "transferencia", "cheque"]
+        },
+        "estado": {
+          "type": "string",
+          "enum": ["completada", "anulada"]
+        },
+        "cheque_numero": {
+          "type": "string",
+          "maxLength": 50
+        },
+        "cheque_banco": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "cheque_fecha": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "numero", "presupuesto_id", "cliente_id", "cliente_nombre", "cliente_telefono", "cliente_direccion", "usuario_id", "usuario_nombre", "fecha", "total", "forma_pago", "estado", "cheque_numero", "cheque_banco", "cheque_fecha", "updatedAt"]
+    },
+    "VentaItem": {
+      "title": "VentaItem",
+      "description": "Line item inside a sale",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "venta_id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "producto_id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "producto_nombre": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "medida": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "codigo": {
+          "type": "string",
+          "maxLength": 50
+        },
+        "cantidad": {
+          "type": "number"
+        },
+        "precio_unitario": {
+          "type": "number"
+        },
+        "subtotal": {
+          "type": "number"
+        }
+      },
+      "required": ["ownerId", "venta_id", "producto_id", "producto_nombre", "medida", "codigo", "cantidad", "precio_unitario", "subtotal"]
+    },
+    "Caja": {
+      "title": "Caja",
+      "description": "Cash register shift",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "usuario_apertura_id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "usuario_cierre_id": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "fecha_apertura": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "fecha_cierre": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "fondo_inicial": {
+          "type": "number"
+        },
+        "efectivo_contado": {
+          "type": "number"
+        },
+        "diferencia": {
+          "type": "number"
+        },
+        "estado": {
+          "type": "string",
+          "enum": ["abierta", "cerrada"]
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "usuario_apertura_id", "fecha_apertura", "fondo_inicial", "estado", "updatedAt"]
+    },
+    "Configuracion": {
+      "title": "Configuracion",
+      "description": "Business settings for tickets and quotes",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "nombre_negocio": {
+          "type": "string",
+          "maxLength": 150
+        },
+        "telefono": {
+          "type": "string",
+          "maxLength": 50
+        },
+        "direccion": {
+          "type": "string",
+          "maxLength": 250
+        },
+        "logo_url": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "nombre_negocio", "telefono", "direccion", "logo_url", "updatedAt"]
+    },
+    "Counter": {
+      "title": "Counter",
+      "description": "Sequential numbering counters per workspace",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ventas_seq": {
+          "type": "integer"
+        },
+        "presupuestos_seq": {
+          "type": "integer"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "ventas_seq", "presupuestos_seq", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "POS operator profile documents"
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivate" },
+      "description": "Isolated user PII (email)"
+    },
+    "/familias/{familiaId}": {
+      "schema": { "$ref": "#/entities/Familia" },
+      "description": "Product categories"
+    },
+    "/productos/{productoId}": {
+      "schema": { "$ref": "#/entities/Producto" },
+      "description": "Inventory catalog"
+    },
+    "/clientes/{clienteId}": {
+      "schema": { "$ref": "#/entities/Cliente" },
+      "description": "Customer records"
+    },
+    "/presupuestos/{presupuestoId}": {
+      "schema": { "$ref": "#/entities/Presupuesto" },
+      "description": "Quote headers"
+    },
+    "/presupuestos/{presupuestoId}/items/{itemId}": {
+      "schema": { "$ref": "#/entities/PresupuestoItem" },
+      "description": "Quote line items"
+    },
+    "/ventas/{ventaId}": {
+      "schema": { "$ref": "#/entities/Venta" },
+      "description": "Sale headers"
+    },
+    "/ventas/{ventaId}/items/{itemId}": {
+      "schema": { "$ref": "#/entities/VentaItem" },
+      "description": "Sale line items"
+    },
+    "/cajas/{cajaId}": {
+      "schema": { "$ref": "#/entities/Caja" },
+      "description": "Cash register shifts"
+    },
+    "/configuracion/{configId}": {
+      "schema": { "$ref": "#/entities/Configuracion" },
+      "description": "Business settings"
+    },
+    "/counters/{counterId}": {
+      "schema": { "$ref": "#/entities/Counter" },
+      "description": "Sequential ticket and quote number counters"
+    }
+  }
+}
