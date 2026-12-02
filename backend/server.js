@@ -634,10 +634,27 @@ app.get('/api/reportes', (req, res) => {
 // ─── STATIC FRONTEND & SPA FALLBACK ─────────────────────
 const frontendDist = path.resolve(__dirname, '../frontend/dist');
 const indexHtmlPath = path.join(frontendDist, 'index.html');
+const swJsPath = path.join(frontendDist, 'sw.js');
 let isBuildingFrontend = false;
 
+const loadingHtml = `<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="refresh" content="2" />
+    <title>POS Hierros San Francisco</title>
+  </head>
+  <body style="font-family:sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;background:#f3f4f6;">
+    <p>Cargando aplicación...</p>
+  </body>
+</html>`;
+
+function isFrontendDistReady() {
+  return !isBuildingFrontend && fs.existsSync(indexHtmlPath) && fs.existsSync(swJsPath);
+}
+
 function ensureFrontendBuilt() {
-  if (fs.existsSync(indexHtmlPath) || isBuildingFrontend) return;
+  if ((fs.existsSync(indexHtmlPath) && fs.existsSync(swJsPath)) || isBuildingFrontend) return;
   isBuildingFrontend = true;
   console.log('Construyendo frontend/dist en segundo plano...');
   exec('npm --prefix frontend run build', { cwd: path.resolve(__dirname, '..') }, (err) => {
@@ -652,24 +669,34 @@ function ensureFrontendBuilt() {
 
 ensureFrontendBuilt();
 
+app.use((req, res, next) => {
+  if (req.path.startsWith('/api/')) return next();
+  if (!isFrontendDistReady()) {
+    ensureFrontendBuilt();
+    const hasFileExt = /\.[a-z0-9]+$/i.test(req.path) && req.path !== '/index.html';
+    if (hasFileExt) {
+      return res.status(503).set('Retry-After', '2').type('text/plain').send('Frontend building');
+    }
+    return res.status(200).type('text/html').send(loadingHtml);
+  }
+  if (req.path === '/sw.js' || req.path === '/registerSW.js' || req.path === '/manifest.webmanifest') {
+    res.setHeader('Cache-Control', 'no-cache');
+  }
+  next();
+});
+
 app.use(express.static(frontendDist));
+
 app.get('*', (req, res) => {
   if (req.path.startsWith('/api/')) {
     return res.status(404).json({ error: 'Endpoint no encontrado' });
   }
-  if (!fs.existsSync(indexHtmlPath)) {
+  if (/\.[a-z0-9]+$/i.test(req.path) && req.path !== '/index.html') {
+    return res.status(404).type('text/plain').send('Archivo no encontrado');
+  }
+  if (!isFrontendDistReady()) {
     ensureFrontendBuilt();
-    return res.status(200).send(`<!doctype html>
-<html lang="es">
-  <head>
-    <meta charset="UTF-8" />
-    <meta http-equiv="refresh" content="2" />
-    <title>POS Hierros San Francisco</title>
-  </head>
-  <body style="font-family:sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;background:#f3f4f6;">
-    <p>Cargando aplicación...</p>
-  </body>
-</html>`);
+    return res.status(200).type('text/html').send(loadingHtml);
   }
   res.sendFile(indexHtmlPath);
 });

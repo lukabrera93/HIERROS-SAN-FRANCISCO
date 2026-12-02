@@ -10,6 +10,7 @@ export default function Presupuestos({ user }) {
   const [presupuestos, setPresupuestos] = useState([]);
   const [filtro, setFiltro] = useState('todos');
   const [mostrarForm, setMostrarForm] = useState(false);
+  const [editarId, setEditarId] = useState(null);
   const [detalleId, setDetalleId] = useState(null);
 
   const cargarPresupuestos = () => {
@@ -27,7 +28,7 @@ export default function Presupuestos({ user }) {
           <button onClick={() => navigate('/')} className="text-gray-600 hover:text-gray-900 text-base sm:text-lg">← Volver</button>
           <h1 className="text-lg sm:text-xl font-bold text-gray-800">PRESUPUESTOS</h1>
         </div>
-        <button onClick={() => setMostrarForm(true)}
+        <button onClick={() => { setEditarId(null); setMostrarForm(true); }}
           className="bg-blue-700 text-white px-4 py-2 rounded-lg hover:bg-blue-800 font-medium text-sm sm:text-base">
           + Nuevo Presupuesto
         </button>
@@ -79,6 +80,11 @@ export default function Presupuestos({ user }) {
                     <button onClick={() => setDetalleId(p.id)} className="text-blue-600 hover:text-blue-800 text-sm font-medium">
                       Ver / Acciones
                     </button>
+                    {p.estado === 'pendiente' && (
+                      <button onClick={() => { setMostrarForm(false); setEditarId(p.id); }} className="ml-3 text-amber-600 hover:text-amber-800 text-sm font-medium">
+                        Editar
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -88,12 +94,23 @@ export default function Presupuestos({ user }) {
         </div>
       </main>
 
-      {mostrarForm && (
-        <PresupuestoForm user={user} onClose={() => setMostrarForm(false)} onSaved={() => { setMostrarForm(false); cargarPresupuestos(); }} />
+      {(mostrarForm || editarId) && (
+        <PresupuestoForm
+          presupuestoId={editarId}
+          user={user}
+          onClose={() => { setMostrarForm(false); setEditarId(null); }}
+          onSaved={() => { setMostrarForm(false); setEditarId(null); cargarPresupuestos(); }}
+        />
       )}
 
       {detalleId && (
-        <PresupuestoDetalle id={detalleId} user={user} onClose={() => setDetalleId(null)} onUpdate={cargarPresupuestos} />
+        <PresupuestoDetalle
+          id={detalleId}
+          user={user}
+          onClose={() => setDetalleId(null)}
+          onUpdate={cargarPresupuestos}
+          onEdit={(id) => { setDetalleId(null); setEditarId(id); }}
+        />
       )}
     </div>
   );

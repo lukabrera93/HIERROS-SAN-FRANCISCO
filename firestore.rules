@@ -404,7 +404,14 @@ service cloud.firestore {
           (existing().ownerId == request.auth.uid
             && existing().estado == 'pendiente'
             && incoming().estado in ['vendido', 'cancelado']
-            && incoming().diff(existing()).affectedKeys().hasOnly(['estado', 'updatedAt']))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['estado', 'updatedAt'])) ||
+          (existing().ownerId == request.auth.uid
+            && existing().estado == 'pendiente'
+            && incoming().estado == 'pendiente'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'cliente_id', 'cliente_nombre', 'cliente_telefono',
+              'cliente_direccion', 'total', 'observaciones', 'updatedAt'
+            ]))
         );
       allow delete: if isValidId(presupuestoId) && isAdmin();
 
@@ -419,8 +426,26 @@ service cloud.firestore {
           && incoming().ownerId == request.auth.uid
           && existsAfter(/databases/$(database)/documents/presupuestos/$(presupuestoId))
           && getAfter(/databases/$(database)/documents/presupuestos/$(presupuestoId)).data.ownerId == request.auth.uid
+          && getAfter(/databases/$(database)/documents/presupuestos/$(presupuestoId)).data.estado == 'pendiente'
           && exists(/databases/$(database)/documents/productos/$(incoming().producto_id));
-        allow update, delete: if isValidId(presupuestoId) && isValidId(itemId) && isAdmin();
+        allow update: if isValidId(presupuestoId) && isValidId(itemId)
+          && isVerifiedUser()
+          && isValidPresupuestoItem(incoming(), presupuestoId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().presupuesto_id == existing().presupuesto_id
+          && (
+            isAdmin() ||
+            (get(/databases/$(database)/documents/presupuestos/$(presupuestoId)).data.ownerId == request.auth.uid
+              && get(/databases/$(database)/documents/presupuestos/$(presupuestoId)).data.estado == 'pendiente'
+              && incoming().diff(existing()).affectedKeys().hasOnly(['cantidad', 'precio_unitario', 'subtotal']))
+          );
+        allow delete: if isValidId(presupuestoId) && isValidId(itemId)
+          && isVerifiedUser()
+          && (
+            isAdmin() ||
+            (get(/databases/$(database)/documents/presupuestos/$(presupuestoId)).data.ownerId == request.auth.uid
+              && get(/databases/$(database)/documents/presupuestos/$(presupuestoId)).data.estado == 'pendiente')
+          );
       }
     }
 

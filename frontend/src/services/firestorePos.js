@@ -922,6 +922,103 @@ export async function obtenerPresupuestoDetalle(presupuestoId) {
   }
 }
 
+export async function actualizarPresupuesto(
+  presupuestoId,
+  { cliente_nombre, cliente_telefono, cliente_direccion, items, observaciones }
+) {
+  const uid = getUid();
+  if (!items || items.length === 0) {
+    throw new Error('El presupuesto debe tener al menos un producto');
+  }
+
+  try {
+    const preRef = doc(db, 'presupuestos', presupuestoId);
+    const preSnap = await safeGetDoc(preRef);
+    if (!preSnap.exists()) throw new Error('Presupuesto no encontrado');
+    const actual = snapData(preSnap);
+    if (actual.estado !== 'pendiente') {
+      throw new Error('Solo se pueden editar presupuestos pendientes');
+    }
+
+    let cliente_id = '';
+    const cNombre = cleanStr(cliente_nombre, 150);
+    const cTelefono = cleanStr(cliente_telefono, 50);
+    const cDireccion = cleanStr(cliente_direccion, 250);
+    const batch = writeBatch(db);
+
+    if (cNombre) {
+      const cliQ = query(collection(db, 'clientes'), where('ownerId', '==', uid));
+      const cliSnap = await safeGetDocs(cliQ);
+      const existente = cliSnap.docs.find(
+        (d) => snapData(d).nombre === cNombre && (snapData(d).telefono || '') === cTelefono
+      );
+      if (existente) {
+        cliente_id = existente.id;
+      } else {
+        const cliRef = doc(collection(db, 'clientes'));
+        batch.set(cliRef, {
+          ownerId: uid,
+          nombre: cNombre,
+          telefono: cTelefono,
+          direccion: cDireccion,
+          activo: 1,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp()
+        });
+        cliente_id = cliRef.id;
+      }
+    }
+
+    const oldItemsQ = query(collection(db, 'presupuestos', presupuestoId, 'items'), where('ownerId', '==', uid));
+    const oldItemsSnap = await safeGetDocs(oldItemsQ);
+    for (const oldDoc of oldItemsSnap.docs) {
+      batch.delete(oldDoc.ref);
+    }
+
+    const total = items.reduce((s, i) => s + toNum(i.cantidad, 0) * toNum(i.precio_unitario, 0), 0);
+
+    batch.update(preRef, {
+      cliente_id,
+      cliente_nombre: cNombre,
+      cliente_telefono: cTelefono,
+      cliente_direccion: cDireccion,
+      total,
+      observaciones: cleanStr(observaciones, 500),
+      updatedAt: serverTimestamp()
+    });
+
+    for (const item of items) {
+      const cantidad = toNum(item.cantidad, 1);
+      const precio_unitario = toNum(item.precio_unitario, 0);
+      const itemRef = doc(collection(db, 'presupuestos', presupuestoId, 'items'));
+      batch.set(itemRef, {
+        ownerId: uid,
+        presupuesto_id: presupuestoId,
+        producto_id: cleanStr(item.producto_id, 128),
+        producto_nombre: cleanStr(item.nombre || item.producto_nombre || 'Producto', 150),
+        medida: cleanStr(item.medida, 100),
+        codigo: cleanStr(item.codigo, 50),
+        cantidad,
+        precio_unitario,
+        subtotal: cantidad * precio_unitario
+      });
+    }
+
+    const { offline } = await commitWrite(() => batch.commit());
+    return { id: presupuestoId, numero: actual.numero, total, offline };
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.includes('Presupuesto no encontrado') ||
+        error.message.includes('pendientes') ||
+        error.message.includes('al menos un producto'))
+    ) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.WRITE, `presupuestos/${presupuestoId}`);
+  }
+}
+
 export async function convertirPresupuestoAVenta(presupuestoId, { forma_pago, user, cheque_numero, cheque_banco, cheque_fecha }) {
   const uid = getUid();
   try {

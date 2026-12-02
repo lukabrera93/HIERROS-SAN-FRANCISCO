@@ -4,7 +4,7 @@ import { formatearGs } from '../utils/format';
 import { obtenerPresupuestoDetalle, convertirPresupuestoAVenta } from '../services/firestorePos';
 import ModalCobro from './ModalCobro';
 
-export default function PresupuestoDetalle({ id, user, onClose, onUpdate }) {
+export default function PresupuestoDetalle({ id, user, onClose, onUpdate, onEdit }) {
   const [data, setData] = useState(null);
   const [mostrarCobro, setMostrarCobro] = useState(false);
   const printRef = useRef();
@@ -134,6 +134,11 @@ export default function PresupuestoDetalle({ id, user, onClose, onUpdate }) {
 
         {/* Footer botones */}
         <div className="p-4 bg-white border-t flex flex-wrap gap-2 justify-end">
+          {esPendiente && onEdit && (
+            <button onClick={() => onEdit(id)} className="px-4 py-2 bg-amber-500 text-white rounded-lg font-medium hover:bg-amber-600 flex items-center gap-2">
+              ✏️ Editar
+            </button>
+          )}
           <button onClick={compartirWhatsApp} className="px-4 py-2 bg-green-500 text-white rounded-lg font-medium hover:bg-green-600 flex items-center gap-2">
             📱 Compartir WhatsApp
           </button>
