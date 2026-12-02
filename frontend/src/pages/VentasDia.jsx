@@ -66,21 +66,21 @@ export default function VentasDia({ user }) {
         }
       `}</style>
 
-      <header className="bg-white shadow-sm px-6 py-4 flex justify-between items-center print:hidden">
-        <div className="flex items-center gap-4">
-          <button onClick={() => navigate('/')} className="text-gray-600 hover:text-gray-900 text-lg">← Volver</button>
-          <h1 className="text-xl font-bold text-gray-800">VENTAS DEL DÍA</h1>
+      <header className="bg-white shadow-sm px-4 sm:px-6 py-4 flex flex-wrap gap-2 justify-between items-center print:hidden">
+        <div className="flex items-center gap-3 sm:gap-4">
+          <button onClick={() => navigate('/')} className="text-gray-600 hover:text-gray-900 text-base sm:text-lg">← Volver</button>
+          <h1 className="text-lg sm:text-xl font-bold text-gray-800">VENTAS DEL DÍA</h1>
         </div>
-        <span className="text-sm text-gray-500">
+        <span className="text-xs sm:text-sm text-gray-500">
           {new Date().toLocaleDateString('es-PY', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
         </span>
       </header>
 
-      <main className="p-6 max-w-5xl mx-auto print:hidden">
-        <div className="flex gap-2 mb-4">
+      <main className="p-4 sm:p-6 max-w-5xl mx-auto print:hidden">
+        <div className="flex flex-wrap gap-2 mb-4">
           {['todas', 'efectivo', 'transferencia', 'cheque'].map(f => (
             <button key={f} onClick={() => setFiltroPago(f)}
-              className={`px-4 py-2 rounded-lg text-sm font-medium capitalize ${
+              className={`px-3 sm:px-4 py-2 rounded-lg text-sm font-medium capitalize ${
                 filtroPago === f ? 'bg-blue-700 text-white' : 'bg-white text-gray-600 border border-gray-300'
               }`}>
               {f}
@@ -89,7 +89,8 @@ export default function VentasDia({ user }) {
         </div>
 
         <div className="bg-white rounded-lg shadow-sm overflow-hidden">
-          <table className="w-full">
+          <div className="overflow-x-auto">
+          <table className="w-full min-w-[540px]">
             <thead className="bg-gray-50 border-b border-gray-200">
               <tr className="text-left text-xs font-semibold text-gray-600 uppercase">
                 <th className="px-4 py-3">Ticket</th>
@@ -105,12 +106,12 @@ export default function VentasDia({ user }) {
                 <tr><td colSpan="6" className="p-6 text-center text-gray-500">No hay ventas registradas hoy.</td></tr>
               ) : ventasFiltradas.map(v => (
                 <tr key={v.id} className="border-b border-gray-100 hover:bg-gray-50">
-                  <td className="px-4 py-3 font-mono text-sm">{v.numero}</td>
-                  <td className="px-4 py-3 text-sm text-gray-600">{new Date(v.fecha).toLocaleTimeString('es-PY', { hour: '2-digit', minute: '2-digit' })}</td>
+                  <td className="px-4 py-3 font-mono text-sm whitespace-nowrap">{v.numero}</td>
+                  <td className="px-4 py-3 text-sm text-gray-600 whitespace-nowrap">{new Date(v.fecha).toLocaleTimeString('es-PY', { hour: '2-digit', minute: '2-digit' })}</td>
                   <td className="px-4 py-3 text-sm">{v.cliente_nombre || 'Mostrador'}</td>
                   <td className="px-4 py-3 text-sm capitalize">{v.forma_pago}</td>
-                  <td className="px-4 py-3 text-right font-semibold">{formatearGs(v.total)}</td>
-                  <td className="px-4 py-3 text-center">
+                  <td className="px-4 py-3 text-right font-semibold whitespace-nowrap">{formatearGs(v.total)}</td>
+                  <td className="px-4 py-3 text-center whitespace-nowrap">
                     <button onClick={() => verTicket(v.id)} className="text-blue-600 hover:text-blue-800 text-sm font-medium mr-3">
                       Ver Ticket
                     </button>
@@ -125,6 +126,7 @@ export default function VentasDia({ user }) {
               ))}
             </tbody>
           </table>
+          </div>
         </div>
 
         <div className="mt-4 bg-white rounded-lg shadow-sm p-4 flex justify-between items-center">

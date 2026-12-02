@@ -8,15 +8,51 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'autoUpdate',
+      includeAssets: [
+        'icon.svg',
+        'apple-touch-icon.png',
+        'pwa-192x192.png',
+        'pwa-512x512.png',
+        'pwa-maskable-512x512.png'
+      ],
       manifest: {
-        name: 'POS Hierros',
-        short_name: 'POS',
+        id: './',
+        name: 'POS Hierros San Francisco',
+        short_name: 'POS Hierros',
+        description: 'Sistema de Punto de Venta, Presupuestos e Inventario para Hierros San Francisco.',
         theme_color: '#1e40af',
         background_color: '#ffffff',
         display: 'standalone',
-        icons: []
+        start_url: './',
+        scope: './',
+        icons: [
+          {
+            src: './pwa-192x192.png',
+            sizes: '192x192',
+            type: 'image/png',
+            purpose: 'any'
+          },
+          {
+            src: './pwa-512x512.png',
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'any'
+          },
+          {
+            src: './pwa-maskable-512x512.png',
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'maskable'
+          }
+        ]
       },
-      workbox: { globPatterns: ['**/*.{js,css,html,ico,png,svg}'] }
+      workbox: {
+        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}']
+      },
+      devOptions: {
+        enabled: true,
+        type: 'module'
+      }
     })
   ],
   server: {

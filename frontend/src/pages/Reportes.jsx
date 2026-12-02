@@ -53,30 +53,30 @@ export default function Reportes() {
 
   return (
     <div className="min-h-screen bg-gray-100">
-      <header className="bg-white shadow-sm px-6 py-4 flex items-center justify-between">
-        <div className="flex items-center gap-4">
-          <button onClick={() => navigate('/')} className="text-gray-600 hover:text-gray-900 text-lg">← Volver</button>
-          <h1 className="text-xl font-bold text-gray-800">REPORTES DE VENTA</h1>
+      <header className="bg-white shadow-sm px-4 sm:px-6 py-4 flex flex-wrap gap-3 items-center justify-between">
+        <div className="flex items-center gap-3 sm:gap-4">
+          <button onClick={() => navigate('/')} className="text-gray-600 hover:text-gray-900 text-base sm:text-lg">← Volver</button>
+          <h1 className="text-lg sm:text-xl font-bold text-gray-800">REPORTES DE VENTA</h1>
         </div>
         <button onClick={exportarCSV} className="bg-green-600 text-white px-4 py-2 rounded-lg hover:bg-green-700 font-medium text-sm flex items-center gap-2">
           📥 Exportar a Excel
         </button>
       </header>
 
-      <main className="p-6 max-w-5xl mx-auto space-y-6">
+      <main className="p-4 sm:p-6 max-w-5xl mx-auto space-y-6">
         {/* Filtros de fecha */}
         <div className="bg-white rounded-lg shadow-sm p-4 flex flex-wrap gap-4 items-end">
-          <div>
+          <div className="w-full sm:w-auto">
             <label className="block text-sm font-medium text-gray-700 mb-1">Desde</label>
             <input type="date" value={desde} onChange={(e) => setDesde(e.target.value)}
-              className="border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500" />
+              className="w-full sm:w-auto border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500" />
           </div>
-          <div>
+          <div className="w-full sm:w-auto">
             <label className="block text-sm font-medium text-gray-700 mb-1">Hasta</label>
             <input type="date" value={hasta} onChange={(e) => setHasta(e.target.value)}
-              className="border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500" />
+              className="w-full sm:w-auto border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500" />
           </div>
-          <button onClick={cargarReporte} disabled={cargando} className="bg-blue-700 text-white px-6 py-2 rounded-lg font-medium hover:bg-blue-800 disabled:opacity-50 h-[42px]">
+          <button onClick={cargarReporte} disabled={cargando} className="w-full sm:w-auto bg-blue-700 text-white px-6 py-2 rounded-lg font-medium hover:bg-blue-800 disabled:opacity-50 h-[42px]">
             {cargando ? 'Buscando...' : 'Buscar'}
           </button>
         </div>

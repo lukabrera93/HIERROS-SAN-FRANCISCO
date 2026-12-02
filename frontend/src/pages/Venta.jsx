@@ -112,17 +112,17 @@ export default function Venta({ user }) {
 
   return (
     <div className="min-h-screen bg-gray-100">
-      <header className="bg-white shadow-sm px-4 py-3 flex justify-between items-center">
-        <div className="flex items-center gap-4">
-          <button onClick={() => navigate('/')} className="text-gray-600 hover:text-gray-900 text-lg">← Volver</button>
+      <header className="bg-white shadow-sm px-4 py-3 flex flex-wrap gap-2 justify-between items-center">
+        <div className="flex items-center gap-3">
+          <button onClick={() => navigate('/')} className="text-gray-600 hover:text-gray-900 text-base sm:text-lg py-1">← Volver</button>
           <h1 className="text-lg font-bold text-gray-800">NUEVA VENTA</h1>
         </div>
-        <span className="text-sm text-gray-600">{user.nombre}</span>
+        <span className="text-sm text-gray-600 truncate max-w-[160px]">{user.nombre}</span>
       </header>
 
-      <div className="flex flex-col md:flex-row gap-4 p-4 max-w-7xl mx-auto">
+      <div className="flex flex-col md:flex-row gap-4 p-3 sm:p-4 max-w-7xl mx-auto">
         {/* Panel izquierdo: productos */}
-        <div className="flex-1">
+        <div className="flex-1 min-w-0">
           <div className="bg-white rounded-lg shadow-sm p-3 mb-3 flex flex-col sm:flex-row gap-2">
             <input type="text" placeholder="🔍 Buscar..." value={busqueda}
               onChange={(e) => setBusqueda(e.target.value)}
@@ -134,7 +134,7 @@ export default function Venta({ user }) {
             </select>
           </div>
 
-          <div className="space-y-2 max-h-[calc(100vh-200px)] overflow-y-auto">
+          <div className="space-y-2 md:max-h-[calc(100vh-200px)] md:overflow-y-auto">
             {productosFiltrados.length === 0 ? (
               <div className="bg-white rounded-lg p-6 text-center text-gray-500">No hay productos</div>
             ) : productosFiltrados.map(p => {
@@ -149,12 +149,12 @@ export default function Venta({ user }) {
                     </div>
                     <div className="text-sm font-semibold text-gray-800 mt-1">{formatearGs(p.precio)}</div>
                   </div>
-                  <div className="flex items-center gap-3 ml-3">
+                  <div className="flex items-center gap-3 ml-3 shrink-0">
                     <span className={`text-xs ${p.stock_actual <= p.stock_minimo ? 'text-red-600 font-semibold' : 'text-gray-500'}`}>
                       Stock: {p.stock_actual}
                     </span>
                     <button onClick={() => agregarAlCarrito(p)} disabled={sinStock}
-                      className="bg-green-600 text-white w-10 h-10 rounded-lg text-xl font-bold hover:bg-green-700 disabled:bg-gray-300 disabled:cursor-not-allowed">
+                      className="bg-green-600 text-white w-11 h-11 md:w-10 md:h-10 rounded-lg text-xl font-bold hover:bg-green-700 disabled:bg-gray-300 disabled:cursor-not-allowed">
                       +
                     </button>
                   </div>
@@ -167,7 +167,7 @@ export default function Venta({ user }) {
         {/* Panel derecho: carrito */}
         <div className="w-full md:w-96 bg-white rounded-lg shadow-sm p-4 flex flex-col md:sticky md:top-4 md:h-[calc(100vh-100px)]">
           <h2 className="font-bold text-gray-800 mb-3">Carrito ({carrito.length})</h2>
-          <div className="flex-1 overflow-y-auto space-y-2">
+          <div className="flex-1 overflow-y-auto space-y-2 max-h-80 md:max-h-none">
             {carrito.length === 0 ? (
               <p className="text-gray-400 text-sm text-center py-8">Agrega productos con el botón +</p>
             ) : carrito.map(item => (
@@ -178,15 +178,15 @@ export default function Venta({ user }) {
                     <div className="text-xs text-gray-500">{item.medida}</div>
                   </div>
                   <button onClick={() => quitarDelCarrito(item.producto_id)}
-                    className="text-red-500 hover:text-red-700 ml-2">🗑</button>
+                    className="text-red-500 hover:text-red-700 ml-2 p-1">🗑</button>
                 </div>
                 <div className="flex justify-between items-center mt-2">
                   <div className="flex items-center gap-1">
                     <button onClick={() => cambiarCantidad(item.producto_id, -1)}
-                      className="w-7 h-7 border border-gray-300 rounded font-bold text-gray-600 hover:bg-gray-100">−</button>
+                      className="w-9 h-9 md:w-7 md:h-7 border border-gray-300 rounded font-bold text-gray-600 hover:bg-gray-100">−</button>
                     <span className="w-8 text-center text-sm font-medium">{item.cantidad}</span>
                     <button onClick={() => cambiarCantidad(item.producto_id, 1)}
-                      className="w-7 h-7 border border-gray-300 rounded font-bold text-gray-600 hover:bg-gray-100">+</button>
+                      className="w-9 h-9 md:w-7 md:h-7 border border-gray-300 rounded font-bold text-gray-600 hover:bg-gray-100">+</button>
                   </div>
                   <span className="text-sm font-semibold">{formatearGs(item.cantidad * item.precio_unitario)}</span>
                 </div>

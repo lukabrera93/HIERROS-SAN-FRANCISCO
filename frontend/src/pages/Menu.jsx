@@ -1,4 +1,5 @@
 import { useNavigate } from 'react-router-dom';
+import PWAInstallButton from '../components/PWAInstallButton';
 
 export default function Menu({ user, onLogout, onCerrarCaja }) {
   const navigate = useNavigate();
@@ -14,26 +15,27 @@ export default function Menu({ user, onLogout, onCerrarCaja }) {
 
   return (
     <div className="min-h-screen bg-gray-100">
-      <header className="bg-white shadow-sm px-6 py-4 flex justify-between items-center">
-        <h1 className="text-xl font-bold text-gray-800">HIERROS SAN FRANCISCO</h1>
-        <div className="flex items-center gap-3">
-          <span className="text-sm text-gray-600">{user.nombre}</span>
-          <button onClick={onCerrarCaja} className="text-sm bg-orange-100 text-orange-700 px-3 py-1 rounded-lg hover:bg-orange-200 font-medium">
+      <header className="bg-white shadow-sm px-4 py-3 sm:px-6 sm:py-4 flex flex-wrap gap-3 justify-between items-center">
+        <h1 className="text-lg sm:text-xl font-bold text-gray-800">HIERROS SAN FRANCISCO</h1>
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+          <span className="text-sm text-gray-600 max-w-[140px] truncate">{user.nombre}</span>
+          <PWAInstallButton />
+          <button onClick={onCerrarCaja} className="text-sm bg-orange-100 text-orange-700 px-3 py-1.5 rounded-lg hover:bg-orange-200 font-medium">
             Cerrar Caja
           </button>
-          <button onClick={onLogout} className="text-sm bg-red-100 text-red-700 px-3 py-1 rounded-lg hover:bg-red-200 font-medium">
+          <button onClick={onLogout} className="text-sm bg-red-100 text-red-700 px-3 py-1.5 rounded-lg hover:bg-red-200 font-medium">
             Salir
           </button>
         </div>
       </header>
 
-      <main className="p-6 max-w-4xl mx-auto">
-        <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
+      <main className="p-4 sm:p-6 max-w-4xl mx-auto">
+        <div className="grid grid-cols-2 md:grid-cols-3 gap-3 sm:gap-4">
           {modulos.filter(m => !m.adminOnly || user.rol === 'admin').map((mod) => (
             <button key={mod.label} onClick={() => navigate(mod.path)}
-              className={`${mod.color} text-white rounded-xl p-6 flex flex-col items-center gap-2 hover:opacity-90 transition shadow-md`}>
+              className={`${mod.color} text-white rounded-xl p-5 sm:p-6 flex flex-col items-center justify-center gap-2 hover:opacity-90 active:scale-[0.98] transition shadow-md min-h-[116px]`}>
               <span className="text-3xl">{mod.icon}</span>
-              <span className="font-semibold text-sm">{mod.label}</span>
+              <span className="font-semibold text-xs sm:text-sm text-center">{mod.label}</span>
             </button>
           ))}
         </div>

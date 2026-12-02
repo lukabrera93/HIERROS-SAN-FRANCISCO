@@ -13,6 +13,7 @@ import AperturaCaja from './components/AperturaCaja';
 import CierreCaja from './components/CierreCaja';
 import Ajustes from './pages/Ajustes';
 import Reportes from './pages/Reportes';
+import OfflineIndicator from './components/OfflineIndicator';
 
 export default function App() {
   const [user, setUser] = useState(null);
@@ -58,66 +59,70 @@ export default function App() {
     setMostrarCierre(false);
   };
 
-  if (!authReady) {
-    return <div className="min-h-screen flex items-center justify-center">Cargando...</div>;
-  }
+  const renderContent = () => {
+    if (!authReady) {
+      return <div className="min-h-screen flex items-center justify-center">Cargando...</div>;
+    }
 
-  if (authError) {
-    return (
-      <div className="min-h-screen bg-gray-100 flex items-center justify-center p-4">
-        <div className="bg-white rounded-xl shadow-lg p-6 max-w-md w-full text-center">
-          <p className="text-red-600 text-sm mb-4 break-words">{authError}</p>
-          <button
-            onClick={handleLogout}
-            className="bg-blue-700 text-white px-4 py-2 rounded-lg font-medium hover:bg-blue-800"
-          >
-            Volver al inicio
-          </button>
+    if (authError) {
+      return (
+        <div className="min-h-screen bg-gray-100 flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl shadow-lg p-6 max-w-md w-full text-center">
+            <p className="text-red-600 text-sm mb-4 break-words">{authError}</p>
+            <button
+              onClick={handleLogout}
+              className="bg-blue-700 text-white px-4 py-2 rounded-lg font-medium hover:bg-blue-800"
+            >
+              Volver al inicio
+            </button>
+          </div>
         </div>
-      </div>
-    );
-  }
+      );
+    }
 
-  // 1. Si no hay usuario, Login con Google
-  if (!user) {
-    return <Login />;
-  }
+    if (!user) {
+      return <Login />;
+    }
 
-  // 2. Si está cargando el estado de la caja, esperar
-  if (cargandoCaja) {
-    return <div className="min-h-screen flex items-center justify-center">Cargando...</div>;
-  }
+    if (cargandoCaja) {
+      return <div className="min-h-screen flex items-center justify-center">Cargando...</div>;
+    }
 
-  // 3. Si no hay caja abierta y no está en proceso de cierre, forzar apertura
-  if (!cajaAbierta && !mostrarCierre) {
-    return <AperturaCaja user={user} onAbierta={() => setCajaAbierta(true)} />;
-  }
+    if (!cajaAbierta && !mostrarCierre) {
+      return <AperturaCaja user={user} onAbierta={() => setCajaAbierta(true)} />;
+    }
 
-  // 4. Si se decidió cerrar caja, mostrar pantalla de cierre
-  if (mostrarCierre) {
+    if (mostrarCierre) {
+      return (
+        <CierreCaja
+          user={user}
+          onCerrada={() => {
+            setMostrarCierre(false);
+            setCajaAbierta(false);
+          }}
+          onCancelar={() => setMostrarCierre(false)}
+        />
+      );
+    }
+
     return (
-      <CierreCaja
-        user={user}
-        onCerrada={() => {
-          setMostrarCierre(false);
-          setCajaAbierta(false);
-        }}
-        onCancelar={() => setMostrarCierre(false)}
-      />
+      <Routes>
+        <Route path="/" element={<Menu user={user} onLogout={handleLogout} onCerrarCaja={() => setMostrarCierre(true)} />} />
+        <Route path="/inventario" element={<Inventario />} />
+        <Route path="/venta" element={<Venta user={user} />} />
+        <Route path="/ventas-dia" element={<VentasDia user={user} />} />
+        <Route path="/presupuestos" element={<Presupuestos user={user} />} />
+        <Route path="/ajustes" element={<Ajustes />} />
+        <Route path="/reportes" element={<Reportes />} />
+        <Route path="*" element={<Navigate to="/" />} />
+      </Routes>
     );
-  }
+  };
 
-  // 5. Flujo normal de la app
   return (
-    <Routes>
-      <Route path="/" element={<Menu user={user} onLogout={handleLogout} onCerrarCaja={() => setMostrarCierre(true)} />} />
-      <Route path="/inventario" element={<Inventario />} />
-      <Route path="/venta" element={<Venta user={user} />} />
-      <Route path="/ventas-dia" element={<VentasDia user={user} />} />
-      <Route path="/presupuestos" element={<Presupuestos user={user} />} />
-      <Route path="/ajustes" element={<Ajustes />} />
-      <Route path="/reportes" element={<Reportes />} />
-      <Route path="*" element={<Navigate to="/" />} />
-    </Routes>
+    <>
+      {renderContent()}
+      <OfflineIndicator />
+    </>
   );
 }
