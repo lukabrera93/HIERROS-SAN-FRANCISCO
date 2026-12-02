@@ -120,9 +120,14 @@ export default function App() {
   };
 
   return (
-    <>
-      {renderContent()}
+    <div className="min-h-screen flex flex-col bg-gray-100">
+      <div className="flex-1 flex flex-col [&>div]:min-h-0 [&>div]:flex-1">
+        {renderContent()}
+      </div>
+      <footer className="py-3 px-4 text-center text-xs text-gray-500 bg-gray-100 print:hidden">
+        Desarrollado por Lucio Cabrera
+      </footer>
       <OfflineIndicator />
-    </>
+    </div>
   );
 }

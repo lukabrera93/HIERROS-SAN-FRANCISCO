@@ -94,6 +94,11 @@ export default function Venta({ user }) {
           <div className="text-6xl mb-4">✅</div>
           <h2 className="text-2xl font-bold text-gray-800 mb-2">¡Venta registrada!</h2>
           <p className="text-gray-600 mb-1">Ticket: <span className="font-mono font-bold">{ventaFinalizada.numero}</span></p>
+          {ventaFinalizada.offline && (
+            <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-2.5 py-1.5 mt-2">
+              Guardada localmente sin conexión — se sincronizará al volver a internet.
+            </p>
+          )}
           <p className="text-3xl font-bold text-blue-700 my-6">{formatearGs(ventaFinalizada.total)}</p>
           <div className="flex gap-3">
             <button onClick={() => setVentaFinalizada(null)}

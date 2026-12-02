@@ -2,12 +2,18 @@ import { useState } from 'react';
 import { signInWithPopup } from 'firebase/auth';
 import { auth, googleProvider } from '../firebase';
 import PWAInstallButton from '../components/PWAInstallButton';
+import { useOnlineStatus } from '../hooks/usePWAInstall';
 
 export default function Login() {
+  const isOnline = useOnlineStatus();
   const [error, setError] = useState('');
   const [cargando, setCargando] = useState(false);
 
   const handleGoogleLogin = async () => {
+    if (!isOnline) {
+      setError('Necesitás conexión a internet la primera vez para iniciar sesión con Google.');
+      return;
+    }
     setError('');
     setCargando(true);
     try {
@@ -36,6 +42,11 @@ export default function Login() {
         </div>
 
         <div className="space-y-3">
+          {!isOnline && (
+            <p className="text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-2.5 text-xs text-center">
+              Sin conexión. Conectate a internet para iniciar sesión por primera vez.
+            </p>
+          )}
           {error && <p className="text-red-500 text-sm text-center">{error}</p>}
           <button
             type="button"

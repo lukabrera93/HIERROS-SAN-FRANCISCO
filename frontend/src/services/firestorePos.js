@@ -2,20 +2,155 @@ import {
   collection,
   doc,
   getDoc,
+  getDocFromCache,
   getDocs,
+  getDocsFromCache,
   setDoc,
-  addDoc,
   updateDoc,
   deleteDoc,
   query,
   where,
-  runTransaction,
-  serverTimestamp
+  writeBatch,
+  serverTimestamp,
+  waitForPendingWrites
 } from 'firebase/firestore';
 import { db, auth, OperationType, handleFirestoreError } from '../firebase';
 
 const BOOTSTRAP_ADMIN_EMAIL = 'lukabrera93@gmail.com';
 const DEFAULT_FAMILIAS = ['Caños', 'Varillas', 'Perfiles', 'Mallas', 'Accesorios'];
+
+let pendingOfflineOps = false;
+const syncListeners = new Set();
+
+function notifySyncListeners() {
+  syncListeners.forEach((cb) => cb(pendingOfflineOps));
+}
+
+export function subscribePendingSync(cb) {
+  syncListeners.add(cb);
+  cb(pendingOfflineOps);
+  return () => syncListeners.delete(cb);
+}
+
+export async function sincronizarPendientes() {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return false;
+  try {
+    await waitForPendingWrites(db);
+    pendingOfflineOps = false;
+    notifySyncListeners();
+    return true;
+  } catch (err) {
+    console.warn('Error esperando sincronización:', err);
+    return false;
+  }
+}
+
+function isOfflineError(err) {
+  const code = err?.code || '';
+  const msg = String(err?.message || '').toLowerCase();
+  return (
+    code === 'unavailable' ||
+    code === 'failed-precondition' ||
+    msg.includes('offline') ||
+    msg.includes('network') ||
+    msg.includes('__cache_fallback__')
+  );
+}
+
+function isOnlineNow() {
+  return typeof navigator === 'undefined' ? true : navigator.onLine;
+}
+
+const EMPTY_DOC_SNAP = {
+  exists: () => false,
+  data: () => undefined,
+  id: ''
+};
+
+async function safeGetDoc(docRef) {
+  if (!isOnlineNow()) {
+    try {
+      return await getDocFromCache(docRef);
+    } catch {
+      return { ...EMPTY_DOC_SNAP, id: docRef.id };
+    }
+  }
+
+  try {
+    return await Promise.race([
+      getDoc(docRef),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('__cache_fallback__')), 3500))
+    ]);
+  } catch (err) {
+    if (isOfflineError(err)) {
+      try {
+        return await getDocFromCache(docRef);
+      } catch {
+        return { ...EMPTY_DOC_SNAP, id: docRef.id };
+      }
+    }
+    throw err;
+  }
+}
+
+async function safeGetDocs(q) {
+  if (!isOnlineNow()) {
+    return getDocsFromCache(q);
+  }
+
+  try {
+    return await Promise.race([
+      getDocs(q),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('__cache_fallback__')), 3500))
+    ]);
+  } catch (err) {
+    if (isOfflineError(err)) {
+      return getDocsFromCache(q);
+    }
+    throw err;
+  }
+}
+
+async function commitWrite(writeFn) {
+  const promise = writeFn();
+
+  if (!isOnlineNow()) {
+    pendingOfflineOps = true;
+    notifySyncListeners();
+    promise
+      .then(() => {
+        pendingOfflineOps = false;
+        notifySyncListeners();
+      })
+      .catch((err) => {
+        console.error('Error al sincronizar operación offline:', err);
+      });
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    return { offline: true };
+  }
+
+  const TIMEOUT = Symbol('timeout');
+  const outcome = await Promise.race([
+    promise.then(() => 'ok'),
+    new Promise((resolve) => setTimeout(() => resolve(TIMEOUT), 3500))
+  ]);
+
+  if (outcome === TIMEOUT) {
+    pendingOfflineOps = true;
+    notifySyncListeners();
+    promise
+      .then(() => {
+        pendingOfflineOps = false;
+        notifySyncListeners();
+      })
+      .catch((err) => {
+        console.error('Error al completar sincronización en segundo plano:', err);
+      });
+    return { offline: true };
+  }
+
+  return { offline: false };
+}
 
 function cleanStr(val, maxLen) {
   return String(val ?? '').trim().slice(0, maxLen);
@@ -32,10 +167,58 @@ function tsToIso(ts) {
   return String(ts);
 }
 
+function snapData(snap) {
+  return snap.data({ serverTimestamps: 'estimate' });
+}
+
 function getUid() {
   const uid = auth.currentUser?.uid;
   if (!uid) throw new Error('Sesión no iniciada');
   return uid;
+}
+
+// ─── CACHE PRELOAD (ONLINE) ─────────────────────────────
+export async function precacheWorkspaceData(uidParam = null) {
+  if (!isOnlineNow()) return;
+  const uid = uidParam || auth.currentUser?.uid;
+  if (!uid) return;
+
+  try {
+    const [famSnap, prodSnap, cajaSnap, cliSnap, preSnap, venSnap] = await Promise.all([
+      getDocs(query(collection(db, 'familias'), where('ownerId', '==', uid))),
+      getDocs(query(collection(db, 'productos'), where('ownerId', '==', uid))),
+      getDocs(query(collection(db, 'cajas'), where('ownerId', '==', uid))),
+      getDocs(query(collection(db, 'clientes'), where('ownerId', '==', uid))),
+      getDocs(query(collection(db, 'presupuestos'), where('ownerId', '==', uid))),
+      getDocs(query(collection(db, 'ventas'), where('ownerId', '==', uid))),
+      getDoc(doc(db, 'configuracion', uid)),
+      getDoc(doc(db, 'counters', uid))
+    ]);
+
+    const hoy = new Date().toISOString().slice(0, 10);
+    const pendingPresupuestos = preSnap.docs
+      .filter((d) => d.data()?.estado === 'pendiente')
+      .slice(0, 20);
+    const recentVentas = venSnap.docs
+      .filter((d) => tsToIso(d.data({ serverTimestamps: 'estimate' })?.fecha).slice(0, 10) === hoy)
+      .slice(0, 25);
+
+    await Promise.all([
+      ...pendingPresupuestos.map((d) =>
+        getDocs(query(collection(db, 'presupuestos', d.id, 'items'), where('ownerId', '==', uid)))
+      ),
+      ...recentVentas.map((d) =>
+        getDocs(query(collection(db, 'ventas', d.id, 'items'), where('ownerId', '==', uid)))
+      )
+    ]);
+
+    void famSnap;
+    void prodSnap;
+    void cajaSnap;
+    void cliSnap;
+  } catch (err) {
+    console.warn('Pre-carga parcial de caché offline:', err?.message || err);
+  }
 }
 
 // ─── USER PROFILE & BOOTSTRAP ───────────────────────────
@@ -47,7 +230,7 @@ export async function syncUserProfile(fbUser) {
   let isAdmin = fbUser.emailVerified && email === BOOTSTRAP_ADMIN_EMAIL;
   if (!isAdmin) {
     try {
-      const adminSnap = await getDoc(doc(db, 'admins', uid));
+      const adminSnap = await safeGetDoc(doc(db, 'admins', uid));
       if (adminSnap.exists()) isAdmin = true;
     } catch {
       // Not an admin
@@ -58,59 +241,77 @@ export async function syncUserProfile(fbUser) {
   let rol = isAdmin ? 'admin' : 'cajero';
 
   try {
-    const snap = await getDoc(userRef);
+    const snap = await safeGetDoc(userRef);
     if (!snap.exists()) {
-      await setDoc(userRef, {
-        uid,
-        nombre,
-        rol,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp()
-      });
+      if (isOnlineNow()) {
+        await commitWrite(() =>
+          setDoc(userRef, {
+            uid,
+            nombre,
+            rol,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp()
+          })
+        );
+      }
     } else {
-      const data = snap.data();
+      const data = snapData(snap);
       rol = isAdmin ? 'admin' : (data.rol || 'cajero');
-      await updateDoc(userRef, {
-        nombre,
-        ...(isAdmin && data.rol !== 'admin' ? { rol: 'admin' } : {}),
-        updatedAt: serverTimestamp()
-      });
+      if (isOnlineNow()) {
+        await commitWrite(() =>
+          updateDoc(userRef, {
+            nombre,
+            ...(isAdmin && data.rol !== 'admin' ? { rol: 'admin' } : {}),
+            updatedAt: serverTimestamp()
+          })
+        );
+      }
     }
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `users/${uid}`);
-  }
-
-  const privateRef = doc(db, 'users', uid, 'private', 'info');
-  try {
-    if (email.length >= 3) {
-      await setDoc(privateRef, {
-        email,
-        updatedAt: serverTimestamp()
-      });
+    if (isOnlineNow()) {
+      handleFirestoreError(error, OperationType.WRITE, `users/${uid}`);
     }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `users/${uid}/private/info`);
   }
 
-  // Seed default familias once if workspace has none
-  try {
-    const famQ = query(collection(db, 'familias'), where('ownerId', '==', uid));
-    const famSnap = await getDocs(famQ);
-    if (famSnap.empty) {
-      await Promise.all(
-        DEFAULT_FAMILIAS.map((famNombre, idx) =>
-          addDoc(collection(db, 'familias'), {
+  if (isOnlineNow()) {
+    const privateRef = doc(db, 'users', uid, 'private', 'info');
+    try {
+      if (email.length >= 3) {
+        await commitWrite(() =>
+          setDoc(privateRef, {
+            email,
+            updatedAt: serverTimestamp()
+          })
+        );
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `users/${uid}/private/info`);
+    }
+
+    // Seed default familias once if workspace has none
+    try {
+      const famQ = query(collection(db, 'familias'), where('ownerId', '==', uid));
+      const famSnap = await safeGetDocs(famQ);
+      if (famSnap.empty) {
+        const batch = writeBatch(db);
+        DEFAULT_FAMILIAS.forEach((famNombre, idx) => {
+          const famRef = doc(collection(db, 'familias'));
+          batch.set(famRef, {
             ownerId: uid,
             nombre: famNombre,
             orden: idx,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp()
-          })
-        )
-      );
+          });
+        });
+        await commitWrite(() => batch.commit());
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'familias');
     }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, 'familias');
+
+    // Warm local IndexedDB cache in background for full offline support
+    precacheWorkspaceData(uid);
   }
 
   return {
@@ -128,9 +329,9 @@ export async function listarFamilias() {
   const uid = getUid();
   try {
     const q = query(collection(db, 'familias'), where('ownerId', '==', uid));
-    const snap = await getDocs(q);
+    const snap = await safeGetDocs(q);
     return snap.docs
-      .map((d) => ({ id: d.id, ...d.data() }))
+      .map((d) => ({ id: d.id, ...snapData(d) }))
       .sort((a, b) => (a.orden ?? 0) - (b.orden ?? 0));
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'familias');
@@ -145,13 +346,16 @@ export async function crearFamilia(nombre) {
   try {
     const actuales = await listarFamilias();
     const maxOrden = actuales.reduce((m, f) => Math.max(m, f.orden || 0), 0);
-    const ref = await addDoc(collection(db, 'familias'), {
-      ownerId: uid,
-      nombre: cleanNombre,
-      orden: maxOrden + 1,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp()
-    });
+    const ref = doc(collection(db, 'familias'));
+    await commitWrite(() =>
+      setDoc(ref, {
+        ownerId: uid,
+        nombre: cleanNombre,
+        orden: maxOrden + 1,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      })
+    );
     return { id: ref.id, ownerId: uid, nombre: cleanNombre, orden: maxOrden + 1 };
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, 'familias');
@@ -162,12 +366,12 @@ export async function eliminarFamilia(id) {
   const uid = getUid();
   try {
     const prodQ = query(collection(db, 'productos'), where('ownerId', '==', uid));
-    const prodSnap = await getDocs(prodQ);
-    const tieneProductos = prodSnap.docs.some((d) => d.data().familia_id === id);
+    const prodSnap = await safeGetDocs(prodQ);
+    const tieneProductos = prodSnap.docs.some((d) => snapData(d).familia_id === id);
     if (tieneProductos) {
       throw new Error('No se puede eliminar: tiene productos asociados');
     }
-    await deleteDoc(doc(db, 'familias', id));
+    await commitWrite(() => deleteDoc(doc(db, 'familias', id)));
     return { ok: true };
   } catch (error) {
     if (error instanceof Error && error.message.includes('productos asociados')) throw error;
@@ -180,9 +384,9 @@ export async function listarProductos({ familiaId = '', soloStockBajo = false } 
   const uid = getUid();
   try {
     const q = query(collection(db, 'productos'), where('ownerId', '==', uid));
-    const snap = await getDocs(q);
+    const snap = await safeGetDocs(q);
     let items = snap.docs
-      .map((d) => ({ id: d.id, ...d.data() }))
+      .map((d) => ({ id: d.id, ...snapData(d) }))
       .filter((p) => p.activo === 1);
 
     if (soloStockBajo) {
@@ -218,9 +422,9 @@ export async function guardarProducto(payload, id = null) {
     }
 
     if (familia_id) {
-      const famSnap = await getDoc(doc(db, 'familias', familia_id));
+      const famSnap = await safeGetDoc(doc(db, 'familias', familia_id));
       if (famSnap.exists()) {
-        familia_nombre = cleanStr(famSnap.data().nombre, 100);
+        familia_nombre = cleanStr(snapData(famSnap).nombre, 100);
       }
     }
 
@@ -239,14 +443,17 @@ export async function guardarProducto(payload, id = null) {
     };
 
     if (id) {
-      await updateDoc(doc(db, 'productos', id), baseData);
+      await commitWrite(() => updateDoc(doc(db, 'productos', id), baseData));
       return { id, ...baseData };
     } else {
-      const ref = await addDoc(collection(db, 'productos'), {
-        ownerId: uid,
-        ...baseData,
-        createdAt: serverTimestamp()
-      });
+      const ref = doc(collection(db, 'productos'));
+      await commitWrite(() =>
+        setDoc(ref, {
+          ownerId: uid,
+          ...baseData,
+          createdAt: serverTimestamp()
+        })
+      );
       return { id: ref.id, ownerId: uid, ...baseData };
     }
   } catch (error) {
@@ -259,10 +466,12 @@ export async function guardarProducto(payload, id = null) {
 
 export async function eliminarProducto(id) {
   try {
-    await updateDoc(doc(db, 'productos', id), {
-      activo: 0,
-      updatedAt: serverTimestamp()
-    });
+    await commitWrite(() =>
+      updateDoc(doc(db, 'productos', id), {
+        activo: 0,
+        updatedAt: serverTimestamp()
+      })
+    );
     return { ok: true };
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `productos/${id}`);
@@ -273,11 +482,11 @@ export async function eliminarProducto(id) {
 export async function obtenerConfiguracion() {
   const uid = getUid();
   try {
-    const snap = await getDoc(doc(db, 'configuracion', uid));
+    const snap = await safeGetDoc(doc(db, 'configuracion', uid));
     if (!snap.exists()) {
       return { nombre_negocio: '', telefono: '', direccion: '', logo_url: '' };
     }
-    const d = snap.data();
+    const d = snapData(snap);
     return {
       nombre_negocio: d.nombre_negocio || '',
       telefono: d.telefono || '',
@@ -292,14 +501,16 @@ export async function obtenerConfiguracion() {
 export async function guardarConfiguracion(datos) {
   const uid = getUid();
   try {
-    await setDoc(doc(db, 'configuracion', uid), {
-      ownerId: uid,
-      nombre_negocio: cleanStr(datos.nombre_negocio, 150),
-      telefono: cleanStr(datos.telefono, 50),
-      direccion: cleanStr(datos.direccion, 250),
-      logo_url: cleanStr(datos.logo_url, 500),
-      updatedAt: serverTimestamp()
-    });
+    await commitWrite(() =>
+      setDoc(doc(db, 'configuracion', uid), {
+        ownerId: uid,
+        nombre_negocio: cleanStr(datos.nombre_negocio, 150),
+        telefono: cleanStr(datos.telefono, 50),
+        direccion: cleanStr(datos.direccion, 250),
+        logo_url: cleanStr(datos.logo_url, 500),
+        updatedAt: serverTimestamp()
+      })
+    );
     return { ok: true };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `configuracion/${uid}`);
@@ -311,13 +522,16 @@ export async function obtenerEstadoCaja() {
   const uid = getUid();
   try {
     const q = query(collection(db, 'cajas'), where('ownerId', '==', uid));
-    const snap = await getDocs(q);
+    const snap = await safeGetDocs(q);
     const abiertas = snap.docs
-      .map((d) => ({
-        id: d.id,
-        ...d.data(),
-        fecha_apertura: tsToIso(d.data().fecha_apertura)
-      }))
+      .map((d) => {
+        const data = snapData(d);
+        return {
+          id: d.id,
+          ...data,
+          fecha_apertura: tsToIso(data.fecha_apertura)
+        };
+      })
       .filter((c) => c.estado === 'abierta')
       .sort((a, b) => a.fecha_apertura.localeCompare(b.fecha_apertura));
 
@@ -334,14 +548,17 @@ export async function abrirCaja(fondoInicial) {
     const estado = await obtenerEstadoCaja();
     if (estado.abierta) throw new Error('Ya hay una caja abierta');
 
-    const ref = await addDoc(collection(db, 'cajas'), {
-      ownerId: uid,
-      usuario_apertura_id: uid,
-      fecha_apertura: serverTimestamp(),
-      fondo_inicial: toNum(fondoInicial, 0),
-      estado: 'abierta',
-      updatedAt: serverTimestamp()
-    });
+    const ref = doc(collection(db, 'cajas'));
+    await commitWrite(() =>
+      setDoc(ref, {
+        ownerId: uid,
+        usuario_apertura_id: uid,
+        fecha_apertura: serverTimestamp(),
+        fondo_inicial: toNum(fondoInicial, 0),
+        estado: 'abierta',
+        updatedAt: serverTimestamp()
+      })
+    );
     return { ok: true, caja_id: ref.id };
   } catch (error) {
     if (error instanceof Error && error.message.includes('Ya hay una caja abierta')) throw error;
@@ -357,7 +574,7 @@ export async function cerrarCaja(efectivoContado) {
     const caja = estado.caja;
 
     const ventasQ = query(collection(db, 'ventas'), where('ownerId', '==', uid));
-    const ventasSnap = await getDocs(ventasQ);
+    const ventasSnap = await safeGetDocs(ventasQ);
 
     let efectivo = 0;
     let transferencia = 0;
@@ -366,7 +583,7 @@ export async function cerrarCaja(efectivoContado) {
     let totalGeneral = 0;
 
     for (const d of ventasSnap.docs) {
-      const v = d.data();
+      const v = snapData(d);
       const fechaIso = tsToIso(v.fecha);
       if (v.estado === 'completada' && fechaIso >= caja.fecha_apertura) {
         if (v.forma_pago === 'efectivo') efectivo += v.total;
@@ -381,14 +598,16 @@ export async function cerrarCaja(efectivoContado) {
     const efectivoEsperado = (caja.fondo_inicial || 0) + efectivo;
     const diferencia = contadoNum - efectivoEsperado;
 
-    await updateDoc(doc(db, 'cajas', caja.id), {
-      usuario_cierre_id: uid,
-      fecha_cierre: serverTimestamp(),
-      efectivo_contado: contadoNum,
-      diferencia,
-      estado: 'cerrada',
-      updatedAt: serverTimestamp()
-    });
+    await commitWrite(() =>
+      updateDoc(doc(db, 'cajas', caja.id), {
+        usuario_cierre_id: uid,
+        fecha_cierre: serverTimestamp(),
+        efectivo_contado: contadoNum,
+        diferencia,
+        estado: 'cerrada',
+        updatedAt: serverTimestamp()
+      })
+    );
 
     return {
       caja_id: caja.id,
@@ -419,91 +638,90 @@ export async function crearVenta({ user, forma_pago, items, cheque_numero, chequ
   }
 
   try {
-    const result = await runTransaction(db, async (tx) => {
-      const counterRef = doc(db, 'counters', uid);
-      const counterSnap = await tx.get(counterRef);
+    const counterRef = doc(db, 'counters', uid);
+    const counterSnap = await safeGetDoc(counterRef);
 
-      const prodSnapshots = [];
-      for (const item of items) {
+    const prodSnapshots = await Promise.all(
+      items.map(async (item) => {
         const prodRef = doc(db, 'productos', item.producto_id);
-        const prodSnap = await tx.get(prodRef);
-        prodSnapshots.push({ item, prodRef, prodSnap });
+        const prodSnap = await safeGetDoc(prodRef);
+        return { item, prodRef, prodSnap };
+      })
+    );
+
+    for (const { item, prodSnap } of prodSnapshots) {
+      if (!prodSnap.exists() || snapData(prodSnap).activo !== 1) {
+        throw new Error(`Producto no encontrado (ID ${item.producto_id})`);
       }
-
-      for (const { item, prodSnap } of prodSnapshots) {
-        if (!prodSnap.exists() || prodSnap.data().activo !== 1) {
-          throw new Error(`Producto no encontrado (ID ${item.producto_id})`);
-        }
-        const prod = prodSnap.data();
-        if (prod.stock_actual < item.cantidad) {
-          throw new Error(`Stock insuficiente para "${prod.nombre}". Disponible: ${prod.stock_actual}`);
-        }
+      const prod = snapData(prodSnap);
+      if (prod.stock_actual < item.cantidad) {
+        throw new Error(`Stock insuficiente para "${prod.nombre}". Disponible: ${prod.stock_actual}`);
       }
+    }
 
-      const prevVentas = counterSnap.exists() ? (counterSnap.data().ventas_seq || 0) : 0;
-      const prevPres = counterSnap.exists() ? (counterSnap.data().presupuestos_seq || 0) : 0;
-      const nextNum = prevVentas + 1;
-      const numero = 'V-' + String(nextNum).padStart(4, '0');
-      const total = items.reduce((s, i) => s + toNum(i.cantidad, 0) * toNum(i.precio_unitario, 0), 0);
+    const prevVentas = counterSnap.exists() ? (snapData(counterSnap).ventas_seq || 0) : 0;
+    const prevPres = counterSnap.exists() ? (snapData(counterSnap).presupuestos_seq || 0) : 0;
+    const nextNum = prevVentas + 1;
+    const numero = 'V-' + String(nextNum).padStart(4, '0');
+    const total = items.reduce((s, i) => s + toNum(i.cantidad, 0) * toNum(i.precio_unitario, 0), 0);
 
-      const ventaRef = doc(collection(db, 'ventas'));
+    const ventaRef = doc(collection(db, 'ventas'));
+    const batch = writeBatch(db);
 
-      tx.set(counterRef, {
-        ownerId: uid,
-        ventas_seq: nextNum,
-        presupuestos_seq: prevPres,
-        updatedAt: serverTimestamp()
-      });
-
-      tx.set(ventaRef, {
-        ownerId: uid,
-        numero,
-        presupuesto_id: '',
-        cliente_id: '',
-        cliente_nombre: '',
-        cliente_telefono: '',
-        cliente_direccion: '',
-        usuario_id: uid,
-        usuario_nombre: cleanStr(user?.nombre || 'Cajero', 150),
-        fecha: serverTimestamp(),
-        total,
-        forma_pago,
-        estado: 'completada',
-        cheque_numero: forma_pago === 'cheque' ? cleanStr(cheque_numero, 50) : '',
-        cheque_banco: forma_pago === 'cheque' ? cleanStr(cheque_banco, 100) : '',
-        cheque_fecha: forma_pago === 'cheque' ? cleanStr(cheque_fecha, 30) : '',
-        updatedAt: serverTimestamp()
-      });
-
-      for (const { item, prodRef, prodSnap } of prodSnapshots) {
-        const prod = prodSnap.data();
-        const cantidad = toNum(item.cantidad, 1);
-        const precio_unitario = toNum(item.precio_unitario, 0);
-        const subtotal = cantidad * precio_unitario;
-        const itemRef = doc(collection(db, 'ventas', ventaRef.id, 'items'));
-
-        tx.set(itemRef, {
-          ownerId: uid,
-          venta_id: ventaRef.id,
-          producto_id: prodSnap.id,
-          producto_nombre: cleanStr(prod.nombre, 150),
-          medida: cleanStr(prod.medida, 100),
-          codigo: cleanStr(prod.codigo, 50),
-          cantidad,
-          precio_unitario,
-          subtotal
-        });
-
-        tx.update(prodRef, {
-          stock_actual: prod.stock_actual - cantidad,
-          updatedAt: serverTimestamp()
-        });
-      }
-
-      return { id: ventaRef.id, numero, total };
+    batch.set(counterRef, {
+      ownerId: uid,
+      ventas_seq: nextNum,
+      presupuestos_seq: prevPres,
+      updatedAt: serverTimestamp()
     });
 
-    return result;
+    batch.set(ventaRef, {
+      ownerId: uid,
+      numero,
+      presupuesto_id: '',
+      cliente_id: '',
+      cliente_nombre: '',
+      cliente_telefono: '',
+      cliente_direccion: '',
+      usuario_id: uid,
+      usuario_nombre: cleanStr(user?.nombre || 'Cajero', 150),
+      fecha: serverTimestamp(),
+      total,
+      forma_pago,
+      estado: 'completada',
+      cheque_numero: forma_pago === 'cheque' ? cleanStr(cheque_numero, 50) : '',
+      cheque_banco: forma_pago === 'cheque' ? cleanStr(cheque_banco, 100) : '',
+      cheque_fecha: forma_pago === 'cheque' ? cleanStr(cheque_fecha, 30) : '',
+      updatedAt: serverTimestamp()
+    });
+
+    for (const { item, prodRef, prodSnap } of prodSnapshots) {
+      const prod = snapData(prodSnap);
+      const cantidad = toNum(item.cantidad, 1);
+      const precio_unitario = toNum(item.precio_unitario, 0);
+      const subtotal = cantidad * precio_unitario;
+      const itemRef = doc(collection(db, 'ventas', ventaRef.id, 'items'));
+
+      batch.set(itemRef, {
+        ownerId: uid,
+        venta_id: ventaRef.id,
+        producto_id: prodSnap.id,
+        producto_nombre: cleanStr(prod.nombre, 150),
+        medida: cleanStr(prod.medida, 100),
+        codigo: cleanStr(prod.codigo, 50),
+        cantidad,
+        precio_unitario,
+        subtotal
+      });
+
+      batch.update(prodRef, {
+        stock_actual: prod.stock_actual - cantidad,
+        updatedAt: serverTimestamp()
+      });
+    }
+
+    const { offline } = await commitWrite(() => batch.commit());
+    return { id: ventaRef.id, numero, total, offline };
   } catch (error) {
     if (error instanceof Error && (error.message.includes('Stock insuficiente') || error.message.includes('Producto no encontrado'))) {
       throw error;
@@ -517,13 +735,16 @@ export async function listarVentasHoy() {
   const hoy = new Date().toISOString().slice(0, 10);
   try {
     const q = query(collection(db, 'ventas'), where('ownerId', '==', uid));
-    const snap = await getDocs(q);
+    const snap = await safeGetDocs(q);
     return snap.docs
-      .map((d) => ({
-        id: d.id,
-        ...d.data(),
-        fecha: tsToIso(d.data().fecha)
-      }))
+      .map((d) => {
+        const data = snapData(d);
+        return {
+          id: d.id,
+          ...data,
+          fecha: tsToIso(data.fecha)
+        };
+      })
       .filter((v) => v.fecha.slice(0, 10) === hoy)
       .sort((a, b) => b.fecha.localeCompare(a.fecha));
   } catch (error) {
@@ -534,9 +755,9 @@ export async function listarVentasHoy() {
 export async function obtenerTicketVenta(ventaId) {
   const uid = getUid();
   try {
-    const ventaSnap = await getDoc(doc(db, 'ventas', ventaId));
+    const ventaSnap = await safeGetDoc(doc(db, 'ventas', ventaId));
     if (!ventaSnap.exists()) throw new Error('Venta no encontrada');
-    const vData = ventaSnap.data();
+    const vData = snapData(ventaSnap);
     const venta = {
       id: ventaSnap.id,
       ...vData,
@@ -544,8 +765,8 @@ export async function obtenerTicketVenta(ventaId) {
     };
 
     const itemsQ = query(collection(db, 'ventas', ventaId, 'items'), where('ownerId', '==', uid));
-    const itemsSnap = await getDocs(itemsQ);
-    const detalle = itemsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    const itemsSnap = await safeGetDocs(itemsQ);
+    const detalle = itemsSnap.docs.map((d) => ({ id: d.id, ...snapData(d) }));
     const negocio = await obtenerConfiguracion();
 
     return { venta, detalle, negocio };
@@ -574,17 +795,19 @@ export async function crearPresupuesto({
     const cNombre = cleanStr(cliente_nombre, 150);
     const cTelefono = cleanStr(cliente_telefono, 50);
     const cDireccion = cleanStr(cliente_direccion, 250);
+    const batch = writeBatch(db);
 
     if (cNombre) {
       const cliQ = query(collection(db, 'clientes'), where('ownerId', '==', uid));
-      const cliSnap = await getDocs(cliQ);
+      const cliSnap = await safeGetDocs(cliQ);
       const existente = cliSnap.docs.find(
-        (d) => d.data().nombre === cNombre && (d.data().telefono || '') === cTelefono
+        (d) => snapData(d).nombre === cNombre && (snapData(d).telefono || '') === cTelefono
       );
       if (existente) {
         cliente_id = existente.id;
       } else {
-        const cliRef = await addDoc(collection(db, 'clientes'), {
+        const cliRef = doc(collection(db, 'clientes'));
+        batch.set(cliRef, {
           ownerId: uid,
           nombre: cNombre,
           telefono: cTelefono,
@@ -597,62 +820,59 @@ export async function crearPresupuesto({
       }
     }
 
-    const result = await runTransaction(db, async (tx) => {
-      const counterRef = doc(db, 'counters', uid);
-      const counterSnap = await tx.get(counterRef);
+    const counterRef = doc(db, 'counters', uid);
+    const counterSnap = await safeGetDoc(counterRef);
 
-      const prevVentas = counterSnap.exists() ? (counterSnap.data().ventas_seq || 0) : 0;
-      const prevPres = counterSnap.exists() ? (counterSnap.data().presupuestos_seq || 0) : 0;
-      const nextNum = prevPres + 1;
-      const numero = 'PRE-' + String(nextNum).padStart(4, '0');
-      const total = items.reduce((s, i) => s + toNum(i.cantidad, 0) * toNum(i.precio_unitario, 0), 0);
+    const prevVentas = counterSnap.exists() ? (snapData(counterSnap).ventas_seq || 0) : 0;
+    const prevPres = counterSnap.exists() ? (snapData(counterSnap).presupuestos_seq || 0) : 0;
+    const nextNum = prevPres + 1;
+    const numero = 'PRE-' + String(nextNum).padStart(4, '0');
+    const total = items.reduce((s, i) => s + toNum(i.cantidad, 0) * toNum(i.precio_unitario, 0), 0);
 
-      const preRef = doc(collection(db, 'presupuestos'));
+    const preRef = doc(collection(db, 'presupuestos'));
 
-      tx.set(counterRef, {
-        ownerId: uid,
-        ventas_seq: prevVentas,
-        presupuestos_seq: nextNum,
-        updatedAt: serverTimestamp()
-      });
-
-      tx.set(preRef, {
-        ownerId: uid,
-        numero,
-        cliente_id,
-        cliente_nombre: cNombre,
-        cliente_telefono: cTelefono,
-        cliente_direccion: cDireccion,
-        usuario_id: uid,
-        usuario_nombre: cleanStr(user?.nombre || 'Usuario', 150),
-        fecha: serverTimestamp(),
-        total,
-        estado: 'pendiente',
-        observaciones: cleanStr(observaciones, 500),
-        updatedAt: serverTimestamp()
-      });
-
-      for (const item of items) {
-        const cantidad = toNum(item.cantidad, 1);
-        const precio_unitario = toNum(item.precio_unitario, 0);
-        const itemRef = doc(collection(db, 'presupuestos', preRef.id, 'items'));
-        tx.set(itemRef, {
-          ownerId: uid,
-          presupuesto_id: preRef.id,
-          producto_id: cleanStr(item.producto_id, 128),
-          producto_nombre: cleanStr(item.nombre || 'Producto', 150),
-          medida: cleanStr(item.medida, 100),
-          codigo: cleanStr(item.codigo, 50),
-          cantidad,
-          precio_unitario,
-          subtotal: cantidad * precio_unitario
-        });
-      }
-
-      return { id: preRef.id, numero, total };
+    batch.set(counterRef, {
+      ownerId: uid,
+      ventas_seq: prevVentas,
+      presupuestos_seq: nextNum,
+      updatedAt: serverTimestamp()
     });
 
-    return result;
+    batch.set(preRef, {
+      ownerId: uid,
+      numero,
+      cliente_id,
+      cliente_nombre: cNombre,
+      cliente_telefono: cTelefono,
+      cliente_direccion: cDireccion,
+      usuario_id: uid,
+      usuario_nombre: cleanStr(user?.nombre || 'Usuario', 150),
+      fecha: serverTimestamp(),
+      total,
+      estado: 'pendiente',
+      observaciones: cleanStr(observaciones, 500),
+      updatedAt: serverTimestamp()
+    });
+
+    for (const item of items) {
+      const cantidad = toNum(item.cantidad, 1);
+      const precio_unitario = toNum(item.precio_unitario, 0);
+      const itemRef = doc(collection(db, 'presupuestos', preRef.id, 'items'));
+      batch.set(itemRef, {
+        ownerId: uid,
+        presupuesto_id: preRef.id,
+        producto_id: cleanStr(item.producto_id, 128),
+        producto_nombre: cleanStr(item.nombre || 'Producto', 150),
+        medida: cleanStr(item.medida, 100),
+        codigo: cleanStr(item.codigo, 50),
+        cantidad,
+        precio_unitario,
+        subtotal: cantidad * precio_unitario
+      });
+    }
+
+    const { offline } = await commitWrite(() => batch.commit());
+    return { id: preRef.id, numero, total, offline };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'presupuestos');
   }
@@ -662,13 +882,16 @@ export async function listarPresupuestos() {
   const uid = getUid();
   try {
     const q = query(collection(db, 'presupuestos'), where('ownerId', '==', uid));
-    const snap = await getDocs(q);
+    const snap = await safeGetDocs(q);
     return snap.docs
-      .map((d) => ({
-        id: d.id,
-        ...d.data(),
-        fecha: tsToIso(d.data().fecha)
-      }))
+      .map((d) => {
+        const data = snapData(d);
+        return {
+          id: d.id,
+          ...data,
+          fecha: tsToIso(data.fecha)
+        };
+      })
       .sort((a, b) => b.fecha.localeCompare(a.fecha));
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'presupuestos');
@@ -678,9 +901,9 @@ export async function listarPresupuestos() {
 export async function obtenerPresupuestoDetalle(presupuestoId) {
   const uid = getUid();
   try {
-    const preSnap = await getDoc(doc(db, 'presupuestos', presupuestoId));
+    const preSnap = await safeGetDoc(doc(db, 'presupuestos', presupuestoId));
     if (!preSnap.exists()) throw new Error('Presupuesto no encontrado');
-    const pData = preSnap.data();
+    const pData = snapData(preSnap);
     const presupuesto = {
       id: preSnap.id,
       ...pData,
@@ -688,8 +911,8 @@ export async function obtenerPresupuestoDetalle(presupuestoId) {
     };
 
     const itemsQ = query(collection(db, 'presupuestos', presupuestoId, 'items'), where('ownerId', '==', uid));
-    const itemsSnap = await getDocs(itemsQ);
-    const detalle = itemsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    const itemsSnap = await safeGetDocs(itemsQ);
+    const detalle = itemsSnap.docs.map((d) => ({ id: d.id, ...snapData(d) }));
     const negocio = await obtenerConfiguracion();
 
     return { presupuesto, detalle, negocio };
@@ -702,101 +925,100 @@ export async function obtenerPresupuestoDetalle(presupuestoId) {
 export async function convertirPresupuestoAVenta(presupuestoId, { forma_pago, user, cheque_numero, cheque_banco, cheque_fecha }) {
   const uid = getUid();
   try {
+    const preRef = doc(db, 'presupuestos', presupuestoId);
+    const preSnap = await safeGetDoc(preRef);
+    if (!preSnap.exists()) throw new Error('Presupuesto no encontrado');
+    const presupuesto = snapData(preSnap);
+    if (presupuesto.estado !== 'pendiente') {
+      throw new Error('Este presupuesto ya fue procesado');
+    }
+
     const itemsQ = query(collection(db, 'presupuestos', presupuestoId, 'items'), where('ownerId', '==', uid));
-    const itemsSnap = await getDocs(itemsQ);
-    const detalle = itemsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    const itemsSnap = await safeGetDocs(itemsQ);
+    const detalle = itemsSnap.docs.map((d) => ({ id: d.id, ...snapData(d) }));
 
-    const result = await runTransaction(db, async (tx) => {
-      const preRef = doc(db, 'presupuestos', presupuestoId);
-      const preSnap = await tx.get(preRef);
-      if (!preSnap.exists()) throw new Error('Presupuesto no encontrado');
-      const presupuesto = preSnap.data();
-      if (presupuesto.estado !== 'pendiente') {
-        throw new Error('Este presupuesto ya fue procesado');
-      }
+    const counterRef = doc(db, 'counters', uid);
+    const counterSnap = await safeGetDoc(counterRef);
 
-      const counterRef = doc(db, 'counters', uid);
-      const counterSnap = await tx.get(counterRef);
-
-      const prodSnapshots = [];
-      for (const item of detalle) {
+    const prodSnapshots = await Promise.all(
+      detalle.map(async (item) => {
         const prodRef = doc(db, 'productos', item.producto_id);
-        const prodSnap = await tx.get(prodRef);
-        prodSnapshots.push({ item, prodRef, prodSnap });
+        const prodSnap = await safeGetDoc(prodRef);
+        return { item, prodRef, prodSnap };
+      })
+    );
+
+    for (const { item, prodSnap } of prodSnapshots) {
+      if (!prodSnap.exists()) {
+        throw new Error(`Producto no encontrado (${item.producto_nombre})`);
       }
-
-      for (const { item, prodSnap } of prodSnapshots) {
-        if (!prodSnap.exists()) {
-          throw new Error(`Producto no encontrado (${item.producto_nombre})`);
-        }
-        const prod = prodSnap.data();
-        if (prod.stock_actual < item.cantidad) {
-          throw new Error(`Stock insuficiente para "${prod.nombre}". Disponible: ${prod.stock_actual}`);
-        }
+      const prod = snapData(prodSnap);
+      if (prod.stock_actual < item.cantidad) {
+        throw new Error(`Stock insuficiente para "${prod.nombre}". Disponible: ${prod.stock_actual}`);
       }
+    }
 
-      const prevVentas = counterSnap.exists() ? (counterSnap.data().ventas_seq || 0) : 0;
-      const prevPres = counterSnap.exists() ? (counterSnap.data().presupuestos_seq || 0) : 0;
-      const nextNum = prevVentas + 1;
-      const numero = 'V-' + String(nextNum).padStart(4, '0');
-      const ventaRef = doc(collection(db, 'ventas'));
+    const prevVentas = counterSnap.exists() ? (snapData(counterSnap).ventas_seq || 0) : 0;
+    const prevPres = counterSnap.exists() ? (snapData(counterSnap).presupuestos_seq || 0) : 0;
+    const nextNum = prevVentas + 1;
+    const numero = 'V-' + String(nextNum).padStart(4, '0');
+    const ventaRef = doc(collection(db, 'ventas'));
+    const batch = writeBatch(db);
 
-      tx.set(counterRef, {
-        ownerId: uid,
-        ventas_seq: nextNum,
-        presupuestos_seq: prevPres,
-        updatedAt: serverTimestamp()
-      });
-
-      tx.set(ventaRef, {
-        ownerId: uid,
-        numero,
-        presupuesto_id: presupuestoId,
-        cliente_id: presupuesto.cliente_id || '',
-        cliente_nombre: presupuesto.cliente_nombre || '',
-        cliente_telefono: presupuesto.cliente_telefono || '',
-        cliente_direccion: presupuesto.cliente_direccion || '',
-        usuario_id: uid,
-        usuario_nombre: cleanStr(user?.nombre || 'Cajero', 150),
-        fecha: serverTimestamp(),
-        total: presupuesto.total || 0,
-        forma_pago,
-        estado: 'completada',
-        cheque_numero: forma_pago === 'cheque' ? cleanStr(cheque_numero, 50) : '',
-        cheque_banco: forma_pago === 'cheque' ? cleanStr(cheque_banco, 100) : '',
-        cheque_fecha: forma_pago === 'cheque' ? cleanStr(cheque_fecha, 30) : '',
-        updatedAt: serverTimestamp()
-      });
-
-      for (const { item, prodRef, prodSnap } of prodSnapshots) {
-        const prod = prodSnap.data();
-        const itemRef = doc(collection(db, 'ventas', ventaRef.id, 'items'));
-        tx.set(itemRef, {
-          ownerId: uid,
-          venta_id: ventaRef.id,
-          producto_id: item.producto_id,
-          producto_nombre: cleanStr(item.producto_nombre || prod.nombre, 150),
-          medida: cleanStr(item.medida || prod.medida, 100),
-          codigo: cleanStr(item.codigo || prod.codigo, 50),
-          cantidad: item.cantidad,
-          precio_unitario: item.precio_unitario,
-          subtotal: item.subtotal
-        });
-        tx.update(prodRef, {
-          stock_actual: prod.stock_actual - item.cantidad,
-          updatedAt: serverTimestamp()
-        });
-      }
-
-      tx.update(preRef, {
-        estado: 'vendido',
-        updatedAt: serverTimestamp()
-      });
-
-      return { venta_id: ventaRef.id, numero_venta: numero };
+    batch.set(counterRef, {
+      ownerId: uid,
+      ventas_seq: nextNum,
+      presupuestos_seq: prevPres,
+      updatedAt: serverTimestamp()
     });
 
-    return result;
+    batch.set(ventaRef, {
+      ownerId: uid,
+      numero,
+      presupuesto_id: presupuestoId,
+      cliente_id: presupuesto.cliente_id || '',
+      cliente_nombre: presupuesto.cliente_nombre || '',
+      cliente_telefono: presupuesto.cliente_telefono || '',
+      cliente_direccion: presupuesto.cliente_direccion || '',
+      usuario_id: uid,
+      usuario_nombre: cleanStr(user?.nombre || 'Cajero', 150),
+      fecha: serverTimestamp(),
+      total: presupuesto.total || 0,
+      forma_pago,
+      estado: 'completada',
+      cheque_numero: forma_pago === 'cheque' ? cleanStr(cheque_numero, 50) : '',
+      cheque_banco: forma_pago === 'cheque' ? cleanStr(cheque_banco, 100) : '',
+      cheque_fecha: forma_pago === 'cheque' ? cleanStr(cheque_fecha, 30) : '',
+      updatedAt: serverTimestamp()
+    });
+
+    for (const { item, prodRef, prodSnap } of prodSnapshots) {
+      const prod = snapData(prodSnap);
+      const itemRef = doc(collection(db, 'ventas', ventaRef.id, 'items'));
+      batch.set(itemRef, {
+        ownerId: uid,
+        venta_id: ventaRef.id,
+        producto_id: item.producto_id,
+        producto_nombre: cleanStr(item.producto_nombre || prod.nombre, 150),
+        medida: cleanStr(item.medida || prod.medida, 100),
+        codigo: cleanStr(item.codigo || prod.codigo, 50),
+        cantidad: item.cantidad,
+        precio_unitario: item.precio_unitario,
+        subtotal: item.subtotal
+      });
+      batch.update(prodRef, {
+        stock_actual: prod.stock_actual - item.cantidad,
+        updatedAt: serverTimestamp()
+      });
+    }
+
+    batch.update(preRef, {
+      estado: 'vendido',
+      updatedAt: serverTimestamp()
+    });
+
+    const { offline } = await commitWrite(() => batch.commit());
+    return { venta_id: ventaRef.id, numero_venta: numero, offline };
   } catch (error) {
     if (
       error instanceof Error &&
@@ -818,14 +1040,17 @@ export async function obtenerReportes(desde, hasta) {
 
   try {
     const ventasQ = query(collection(db, 'ventas'), where('ownerId', '==', uid));
-    const ventasSnap = await getDocs(ventasQ);
+    const ventasSnap = await safeGetDocs(ventasQ);
 
     const ventasRango = ventasSnap.docs
-      .map((d) => ({
-        id: d.id,
-        ...d.data(),
-        fechaIso: tsToIso(d.data().fecha)
-      }))
+      .map((d) => {
+        const data = snapData(d);
+        return {
+          id: d.id,
+          ...data,
+          fechaIso: tsToIso(data.fecha)
+        };
+      })
       .filter((v) => {
         const dia = v.fechaIso.slice(0, 10);
         return dia >= fDesde && dia <= fHasta && v.estado === 'completada';
@@ -844,14 +1069,14 @@ export async function obtenerReportes(desde, hasta) {
 
     const itemSnaps = await Promise.all(
       ventasRango.map((v) =>
-        getDocs(query(collection(db, 'ventas', v.id, 'items'), where('ownerId', '==', uid)))
+        safeGetDocs(query(collection(db, 'ventas', v.id, 'items'), where('ownerId', '==', uid)))
       )
     );
 
     const prodMap = new Map();
     for (const snap of itemSnaps) {
       for (const docItem of snap.docs) {
-        const item = docItem.data();
+        const item = snapData(docItem);
         const existing = prodMap.get(item.producto_id) || {
           nombre: item.producto_nombre,
           medida: item.medida || '',
