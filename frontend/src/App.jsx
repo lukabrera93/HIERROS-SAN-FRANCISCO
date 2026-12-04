@@ -1,19 +1,60 @@
 import { Routes, Route, Navigate } from 'react-router-dom';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, lazy, Suspense } from 'react';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { auth } from './firebase';
-import { syncUserProfile, obtenerEstadoCaja } from './services/firestorePos';
+import { syncUserProfile, obtenerEstadoCaja, clearPosCache } from './services/firestorePos';
 import Login from './pages/Login';
-import Menu from './pages/Menu';
-import Inventario from './pages/Inventario';
-import Venta from './pages/Venta';
-import VentasDia from './pages/VentasDia';
-import Presupuestos from './pages/Presupuestos';
-import AperturaCaja from './components/AperturaCaja';
-import CierreCaja from './components/CierreCaja';
-import Ajustes from './pages/Ajustes';
-import Reportes from './pages/Reportes';
 import OfflineIndicator from './components/OfflineIndicator';
+
+const Menu = lazy(() => import('./pages/Menu'));
+const Inventario = lazy(() => import('./pages/Inventario'));
+const Venta = lazy(() => import('./pages/Venta'));
+const VentasDia = lazy(() => import('./pages/VentasDia'));
+const Presupuestos = lazy(() => import('./pages/Presupuestos'));
+const AperturaCaja = lazy(() => import('./components/AperturaCaja'));
+const CierreCaja = lazy(() => import('./components/CierreCaja'));
+const Ajustes = lazy(() => import('./pages/Ajustes'));
+const Reportes = lazy(() => import('./pages/Reportes'));
+
+const SESSION_HINT_KEY = 'pos_session_hint_v1';
+
+function readSessionHint(uid) {
+  try {
+    const raw = localStorage.getItem(SESSION_HINT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed?.user?.uid === uid) return parsed;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function writeSessionHint(user, cajaAbierta) {
+  try {
+    localStorage.setItem(SESSION_HINT_KEY, JSON.stringify({ user, cajaAbierta }));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function clearSessionHint() {
+  try {
+    localStorage.removeItem(SESSION_HINT_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function ScreenLoader() {
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-gray-100">
+      <div className="text-center">
+        <div className="text-sm font-semibold text-gray-700">Cargando...</div>
+      </div>
+    </div>
+  );
+}
 
 export default function App() {
   const [user, setUser] = useState(null);
@@ -26,6 +67,8 @@ export default function App() {
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
       if (!fbUser) {
+        clearSessionHint();
+        clearPosCache();
         setUser(null);
         setCajaAbierta(false);
         setCargandoCaja(false);
@@ -33,16 +76,31 @@ export default function App() {
         return;
       }
 
-      setCargandoCaja(true);
       setAuthError('');
+      const hint = readSessionHint(fbUser.uid);
+
+      if (hint) {
+        setUser(hint.user);
+        setCajaAbierta(!!hint.cajaAbierta);
+        setCargandoCaja(false);
+        setAuthReady(true);
+      } else {
+        setCargandoCaja(true);
+      }
+
       try {
-        const perfil = await syncUserProfile(fbUser);
+        const [perfil, estadoCaja] = await Promise.all([
+          syncUserProfile(fbUser),
+          obtenerEstadoCaja()
+        ]);
         setUser(perfil);
-        const estadoCaja = await obtenerEstadoCaja();
         setCajaAbierta(estadoCaja.abierta);
+        writeSessionHint(perfil, estadoCaja.abierta);
       } catch (err) {
         console.error(err);
-        setAuthError(err?.message || 'Error al inicializar la sesión');
+        if (!hint) {
+          setAuthError(err?.message || 'Error al inicializar la sesión');
+        }
       } finally {
         setCargandoCaja(false);
         setAuthReady(true);
@@ -53,15 +111,28 @@ export default function App() {
   }, []);
 
   const handleLogout = async () => {
+    clearSessionHint();
+    clearPosCache();
     await signOut(auth);
     setUser(null);
     setCajaAbierta(false);
     setMostrarCierre(false);
   };
 
+  const handleCajaAbierta = () => {
+    setCajaAbierta(true);
+    if (user) writeSessionHint(user, true);
+  };
+
+  const handleCajaCerrada = () => {
+    setMostrarCierre(false);
+    setCajaAbierta(false);
+    if (user) writeSessionHint(user, false);
+  };
+
   const renderContent = () => {
     if (!authReady) {
-      return <div className="min-h-screen flex items-center justify-center">Cargando...</div>;
+      return <ScreenLoader />;
     }
 
     if (authError) {
@@ -85,37 +156,42 @@ export default function App() {
     }
 
     if (cargandoCaja) {
-      return <div className="min-h-screen flex items-center justify-center">Cargando...</div>;
+      return <ScreenLoader />;
     }
 
     if (!cajaAbierta && !mostrarCierre) {
-      return <AperturaCaja user={user} onAbierta={() => setCajaAbierta(true)} />;
+      return (
+        <Suspense fallback={<ScreenLoader />}>
+          <AperturaCaja user={user} onAbierta={handleCajaAbierta} />
+        </Suspense>
+      );
     }
 
     if (mostrarCierre) {
       return (
-        <CierreCaja
-          user={user}
-          onCerrada={() => {
-            setMostrarCierre(false);
-            setCajaAbierta(false);
-          }}
-          onCancelar={() => setMostrarCierre(false)}
-        />
+        <Suspense fallback={<ScreenLoader />}>
+          <CierreCaja
+            user={user}
+            onCerrada={handleCajaCerrada}
+            onCancelar={() => setMostrarCierre(false)}
+          />
+        </Suspense>
       );
     }
 
     return (
-      <Routes>
-        <Route path="/" element={<Menu user={user} onLogout={handleLogout} onCerrarCaja={() => setMostrarCierre(true)} />} />
-        <Route path="/inventario" element={<Inventario />} />
-        <Route path="/venta" element={<Venta user={user} />} />
-        <Route path="/ventas-dia" element={<VentasDia user={user} />} />
-        <Route path="/presupuestos" element={<Presupuestos user={user} />} />
-        <Route path="/ajustes" element={<Ajustes />} />
-        <Route path="/reportes" element={<Reportes />} />
-        <Route path="*" element={<Navigate to="/" />} />
-      </Routes>
+      <Suspense fallback={<ScreenLoader />}>
+        <Routes>
+          <Route path="/" element={<Menu user={user} onLogout={handleLogout} onCerrarCaja={() => setMostrarCierre(true)} />} />
+          <Route path="/inventario" element={<Inventario />} />
+          <Route path="/venta" element={<Venta user={user} />} />
+          <Route path="/ventas-dia" element={<VentasDia user={user} />} />
+          <Route path="/presupuestos" element={<Presupuestos user={user} />} />
+          <Route path="/ajustes" element={<Ajustes />} />
+          <Route path="/reportes" element={<Reportes />} />
+          <Route path="*" element={<Navigate to="/" />} />
+        </Routes>
+      </Suspense>
     );
   };
 

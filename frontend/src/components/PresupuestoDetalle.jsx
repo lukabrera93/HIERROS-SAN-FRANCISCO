@@ -1,5 +1,4 @@
 import { useState, useEffect, useRef } from 'react';
-import html2canvas from 'html2canvas';
 import { formatearGs } from '../utils/format';
 import { obtenerPresupuestoDetalle, convertirPresupuestoAVenta } from '../services/firestorePos';
 import ModalCobro from './ModalCobro';
@@ -18,6 +17,7 @@ export default function PresupuestoDetalle({ id, user, onClose, onUpdate, onEdit
   const compartirWhatsApp = async () => {
     if (!printRef.current) return;
     try {
+      const { default: html2canvas } = await import('html2canvas');
       const canvas = await html2canvas(printRef.current, { scale: 2, backgroundColor: '#ffffff' });
       canvas.toBlob(async (blob) => {
         const file = new File([blob], `Presupuesto_${data.presupuesto.numero}.png`, { type: 'image/png' });

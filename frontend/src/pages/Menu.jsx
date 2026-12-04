@@ -1,8 +1,24 @@
+import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import PWAInstallButton from '../components/PWAInstallButton';
 
 export default function Menu({ user, onLogout, onCerrarCaja }) {
   const navigate = useNavigate();
+
+  useEffect(() => {
+    const prefetch = () => {
+      import('./Venta');
+      import('./Inventario');
+      import('./Presupuestos');
+      import('./VentasDia');
+    };
+    if (typeof window.requestIdleCallback === 'function') {
+      const id = window.requestIdleCallback(prefetch, { timeout: 800 });
+      return () => window.cancelIdleCallback(id);
+    }
+    const t = setTimeout(prefetch, 200);
+    return () => clearTimeout(t);
+  }, []);
   
   const modulos = [
     { icon: '🛒', label: 'NUEVA VENTA', color: 'bg-green-600', path: '/venta' },

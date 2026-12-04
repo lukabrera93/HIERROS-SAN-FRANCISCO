@@ -11,10 +11,17 @@
     <meta name="apple-mobile-web-app-title" content="POS Hierros" />
     <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
     <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+    <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin />
+    <link rel="preconnect" href="https://identitytoolkit.googleapis.com" crossorigin />
     <title>POS Hierros San Francisco</title>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div style="min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#f3f4f6;font-family:system-ui,-apple-system,sans-serif;color:#1e40af;">
+        <div style="font-weight:700;font-size:1.125rem;letter-spacing:0.02em;color:#1f2937;">HIERROS SAN FRANCISCO</div>
+        <div style="margin-top:0.5rem;font-size:0.875rem;color:#6b7280;">Iniciando sistema...</div>
+      </div>
+    </div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>
